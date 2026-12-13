@@ -10,6 +10,8 @@ The standard advice for retrieval in RAG goes like this: vector search alone isn
 
 I wanted real numbers. So I built a small lab on my laptop and measured latency, quality, ingestion cost, freshness and throughput for five retrieval designs on two public datasets. Some of the results matched the advice. Several didn't.
 
+The code, raw results and reports are on GitHub: [NishitHada/retrieval-latency-lab](https://github.com/NishitHada/retrieval-latency-lab). It all reruns with Docker and uv.
+
 ## TL;DR
 
 - **Hybrid search isn't a free win.** On scientific claims it helped a little. On financial Q&A it made results clearly worse than vector search alone, and tuning the weights only brought it back level.
