@@ -54,7 +54,7 @@ Elasticsearch's built-in hybrid (the `rrf` and `linear` retrievers) returned **4
 
 ## Result 1: hybrid hurt on finance, and barely moved science
 
-Single client, median latency, with the query already embedded:
+Single-client retrieval latency, with the query already embedded:
 
 **Scientific claims (SciFact)**
 
@@ -124,7 +124,7 @@ That was my first suspicion too, so I tested both.
 
 For everything in this section I used one hybrid pipeline throughout: Elasticsearch for BM25, Qdrant for vectors, and RRF in my code (design 4). Keeping the pipeline fixed means the only thing changing between rows is the embedding model, so these results say how the model changes hybrid, not how one search architecture compares with another. Design 4 also scored the same as or slightly better than design 3b in Result 1.
 
-**Hardware.** A faster machine returns results faster; it doesn't change which results come back, as long as the model and index settings stay the same. To check that the approximate index wasn't hiding good results, I ran exact vector search over every chunk, with no index shortcuts. It scored 0.400 on finance, against 0.393 for the approximate search. The index wasn't the problem.
+**Hardware.** With the same model and index configuration, changing hardware affected latency far more than relevance in my experiments. (Different hardware can still change rankings slightly, through numerical precision or different code paths, but not by the margins in Result 1.) To check that the approximate index wasn't hiding good results, I ran exact vector search over every chunk, with no index shortcuts. It scored 0.400 on finance, against 0.393 for the approximate search. The index wasn't the problem.
 
 **Model size.** I re-embedded both datasets with bigger models from the same family (`bge-base`, 110M parameters, and `bge-large`, 335M), and then with a second family (`e5-base-v2` and `e5-large-v2`). Everything else stayed the same: chunks, index settings and BM25 index.
 
@@ -243,6 +243,8 @@ Peak throughput isn't the whole story: a design could handle fewer queries per s
 
 The single engine was faster at the median in every case but one (finance, 1 client, where two engines were 0.1 ms faster), and at p95 in every case but one (finance, 4 clients, where two engines were 5 ms better). No design returned errors. Two things this doesn't show: I didn't record CPU utilisation, and the load was closed-loop (each client sends its next query when the last one returns), so these are latencies at a fixed number of clients, not at a fixed request rate.
 
+A fuller load test would hold the request rate fixed and step it up, recording p50 and p95 latency, CPU use and timeouts at each rate, to find where latency starts climbing sharply. That's the next experiment, not something this one shows.
+
 With the same budget, hybrid in one engine beat hybrid across two on both datasets. With 4 CPUs the order was the same (484 vs 309 on science, 411 vs 367 on finance), though at that size the engines and the load generator were competing for the laptop's 8 cores, so I treat the 2-CPU numbers as the clean comparison.
 
 I didn't measure why, but the likely reasons are the obvious ones: another network hop, a second set of thread pools and caches, and the same cores split in half. The bigger lesson for me was methodological: **compare architectures at the same hardware budget**, or you're measuring the budget.
@@ -303,13 +305,22 @@ That's a sketch, not a benchmark. Ingestion design deserves a post of its own: b
 
 ## Reproduce it
 
-You need Docker, [uv](https://docs.astral.sh/uv/) and about 10 GB of free disk.
+Everything in this post can be rerun from the [repository](https://github.com/NishitHada/retrieval-latency-lab).
+
+**You need:**
+
+- Docker, with about 8 GB of memory for the containers (Elasticsearch and Qdrant get 3 GB each, Redpanda 1.5 GB)
+- [uv](https://docs.astral.sh/uv/), which installs Python 3.12 and the pinned dependencies
+- About 10 GB of disk for the datasets, models and embeddings
+- I ran it on an Apple M1 with 16 GB. PyTorch is pinned below 2.9, because newer builds crashed on the Apple GPU under macOS 14.
+
+**Commands:**
 
 ```bash
 git clone https://github.com/NishitHada/retrieval-latency-lab
 cd retrieval-latency-lab
-./run.sh            # SciFact: ingest, query benchmark, freshness tests, report
-./run.sh fiqa       # FiQA, 57K documents: takes much longer, mostly embedding and reranking
+./run.sh            # SciFact: download, ingest, query benchmark, freshness tests, report
+./run.sh fiqa       # the same for FiQA
 
 uv run python -m bench.fusion_check --dataset fiqa       # exact vs HNSW, keyword-weight sweep
 uv run python -m bench.fair_load --budgets 2,4 --repeats 2 --datasets scifact,fiqa
@@ -317,4 +328,24 @@ uv run python -m bench.model_sweep --dataset fiqa --model bge-large-en-v1.5
 uv run python -m bench.significance --dataset fiqa --models bge-small-en-v1.5
 ```
 
-The README lists the other models and how to download them.
+The bigger models need downloading first; the README says how.
+
+**How long each part took on my laptop:**
+
+| Experiment | Time |
+|---|---|
+| Ingest SciFact / FiQA (small model, CPU) | 5 min / 31 min, almost all embedding |
+| Query benchmark, per dataset | about an hour, mostly the reranker (1.3–1.7 s per query, 3 rounds) |
+| Equal-CPU load test, both datasets | about 1.5 hours, including engine restarts |
+| Model sweep, one large model on FiQA | about 2.5 hours on the laptop GPU, mostly embedding |
+| Freshness tests, confidence intervals, weight sweep | a few minutes each |
+
+**Where the raw measurements are:**
+
+| File | What's in it |
+|---|---|
+| [`results/REPORT_scifact.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/REPORT_scifact.md), [`results/REPORT_fiqa.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/REPORT_fiqa.md) | Results 1, 3 and 5: ingestion, latency, quality, rerank depth, freshness |
+| [`results/MODELS.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/MODELS.md) | Result 2: five embedding models |
+| [`results/significance_*.json`](https://github.com/NishitHada/retrieval-latency-lab/tree/main/results) | Confidence intervals |
+| [`results/FAIR_LOAD.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/FAIR_LOAD.md) | Result 4: equal-CPU load test |
+| [`results/*.json`](https://github.com/NishitHada/retrieval-latency-lab/tree/main/results) | Every run's raw numbers and environment |
