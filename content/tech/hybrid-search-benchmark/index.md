@@ -3,7 +3,7 @@ title: "I benchmarked hybrid search on my laptop. It wasn't always better."
 date: 2026-12-13T23:30:00+05:30
 draft: false
 tags: ["RAG", "search", "Elasticsearch", "Qdrant", "benchmarks"]
-summary: "Measured latency, quality and cost for keyword, vector, hybrid and reranked retrieval on two public datasets. Hybrid lost on finance, the database was the cheapest part of the pipeline, and adding a second engine reduced capacity."
+summary: "Measured latency, quality and cost for keyword, vector, hybrid and reranked retrieval on two public datasets. Hybrid lost on finance questions but was essential for exact codes, the database was the cheapest part of the pipeline, and adding a second engine reduced capacity."
 ---
 
 The standard advice for retrieval in RAG goes like this: vector search alone isn't enough, so add keyword search (hybrid), then put a reranker on top. I had a long conversation with an AI assistant about it, and it gave me confident latency estimates for every design: hybrid adds 20–40 ms, a reranker adds 50–300 ms, a two-engine setup costs 30–60 ms.
@@ -17,6 +17,7 @@ The code, raw results and reports are on GitHub: [NishitHada/retrieval-latency-l
 - **Hybrid search isn't a free win.** On financial Q&A it made results clearly worse than vector search alone, and tuning the weights only brought it back level. On scientific claims it only helped once the weights were tuned.
 - **Bigger embedding models didn't change that story much.** A 10x bigger model lifted vector search a lot; tuned hybrid caught up with one model family and edged ahead with another, by about 0.01. Untuned hybrid scored lower with every model.
 - **The database was the cheapest part.** Search took 4–9 ms. Embedding the query took 12–107 ms, reranking took 1.3 s, and embedding the documents was 95% of ingestion time.
+- **But vector search mostly can't find exact codes.** Searching for an identifier that occurs in one document, vector search found it in the top 10 only 11% (finance) to 41% (science) of the time, against 81–97% for BM25. Hybrid with weights tuned on natural-language questions was nearly as blind.
 - **Two engines gave less capacity than one** when I gave both the same CPU budget. My first test said the opposite, because I had accidentally given the two-engine setup twice the CPUs.
 
 ## The setup
@@ -184,6 +185,40 @@ The absolute scores are less certain than the differences: vector-only on financ
 
 Raw results: [significance_scifact.json](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/significance_scifact.json), [significance_fiqa.json](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/significance_fiqa.json).
 
+## The queries my benchmark missed: exact identifiers
+
+After publishing the first version of this post, a slide in a RAG course made me realise what both datasets left out. Enterprise search is full of queries where the meaning *is* an exact string: a product code like `SKU-7742X`, an error code like `E_CONN_REFUSED`, a form number, a ticker, a person's name. An embedding model has no idea what `SKU-7742X` means. BM25 just finds the one document that contains it.
+
+SciFact and FiQA are almost all full sentences, the case where embeddings are strongest and keyword search weakest. So I ran two more tests on the same indexes.
+
+**Test 1: searching for a code.** From each corpus I picked 300 tokens that look like identifiers and occur in exactly one document. Finance examples: `1099-S`, `ANET`, `AC20-37E`, `2000/35/EC`. Science examples: `BRCA1`, `Arg158Cys`, `15-PGDH`. Then I searched for each one, and the document containing it is the right answer. Built from tokens unique to one document, this is deliberately the best case for keyword search. By hand, about three quarters of the finance tokens and nine in ten of the science tokens are genuine identifiers; the rest are things like shouted words (`AWFUL`).
+
+![Share of exact-code searches that found the right document in the top 10, by setup](exact-match.png)
+
+| Right document in the top 10 | Science | Finance |
+|---|---:|---:|
+| BM25 | 97% | 81% |
+| Vector only | 41% | 11% |
+| Hybrid, equal weights | 94% | 78% |
+| Hybrid, tuned weight (0.2 / 0.1) | 46% | 12% |
+
+(With bge-large. The small model scored about the same: vector search found 40% and 11%.)
+
+Vector search mostly couldn't find an exact code, and the 10x bigger model didn't help. BM25 missed a fifth of the finance codes because Elasticsearch splits codes into parts (`1098-E` becomes `1098` and `e`), and the common parts match other documents.
+
+The uncomfortable result is the tuned hybrid. The keyword weight I tuned on natural-language questions, a tenth of a vote on finance, was too small to lift an exact match. **Tuning the weights on one kind of query made hybrid as blind to codes as vector search.** Equal weights kept almost all of BM25's hits.
+
+**Test 2: test queries that mention an identifier.** 132 of the 300 science queries and 146 of the 648 finance queries contain one, such as *"Do I need a new EIN since I am hiring employees for my LLC?"*. Here more keyword weight didn't help at all. On finance with bge-large, equal weights scored 0.070 nDCG below vector only, clearly beyond the noise. The embedding model already knows EIN, LLC, IRA and 401k. What it can't handle is a code it has never seen.
+
+**So one weight can't serve both kinds of query.** I tried two simple routers that give some queries equal weights and the rest the tuned weight:
+
+- **Any query containing an identifier:** made the finance questions slightly but clearly worse (−0.014 nDCG overall with bge-large), because it caught questions like the EIN one.
+- **Only short lookups** (an identifier and at most 4 words): no change on the natural-language questions, and back to 94% and 78% on bare codes. But it missed codes wrapped in a sentence: searching *"What does 1099-S refer to?"* found the right document only 9% of the time on finance.
+
+A real system needs a better signal than word count, for example checking whether the query contains a token that's rare in the index, or always running an exact-match search alongside and promoting exact hits. And the labelled queries you tune on have to include lookups in the proportion your users actually type them, or tuning will quietly optimise them away.
+
+Raw results: [EXACT_MATCH.md](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/EXACT_MATCH.md).
+
 ## Result 3: the database was the cheapest part
 
 Once I had the stage timings, the bigger story was where the time went.
@@ -273,7 +308,7 @@ Raw results: the freshness sections of [REPORT_fiqa.md](https://github.com/Nishi
 - **One laptop.** A production cluster with dedicated nodes and GPUs will be faster, mostly in embedding and reranking, and will scale differently under load.
 - **Two datasets.** Both are public benchmarks. Your queries, documents and vocabulary are what matter.
 - **General-purpose models.** Two embedding families and one off-the-shelf reranker. A finance-tuned embedding model or reranker could change the finance results.
-- **Benchmark queries, not your users'.** The BEIR queries come with human relevance labels, but your users ask differently.
+- **Benchmark queries, not your users'.** The BEIR queries come with human relevance labels, but your users ask differently. Both sets are mostly full sentences; the exact-identifier tests were built from the corpora, not from real lookup traffic.
 - **Weights tuned on the test set.** The best-weight results are slightly optimistic (see *How sure are these numbers?*).
 
 ## What would I actually deploy?
@@ -285,19 +320,19 @@ This started as a system-design question, so here's where I'd start for an inter
 The decisions, and the result each one leans on:
 
 - **One engine to start.** Elasticsearch can do BM25, vector search and metadata filters in one place. At the same CPU budget, one engine beat two (Result 4), and it's one less system to run, secure and keep in sync. I'd add a separate vector engine only for a measured reason: vector search latency or recall you can't get otherwise, a scale where the vector index needs its own hardware, or features the main engine lacks.
-- **Hybrid behind a switch, with tuned weights.** Run keyword and vector search in parallel and fuse by rank in the retrieval service, so the weights can change without reindexing. Whether keyword search gets a vote at all is decided by your labelled queries (Result 1).
+- **Hybrid behind a switch, with tuned weights, and a separate path for exact lookups.** Run keyword and vector search in parallel and fuse by rank in the retrieval service, so the weights can change without reindexing. How much keyword search counts is decided by your labelled queries (Result 1), but queries built around a code, ID or name need keyword or exact matching to win, whatever the tuned weight says (the exact-identifier section).
 - **Reranking off by default.** If an evaluation shows it helps, rerank a small number of candidates, and watch its latency budget (the reranker section).
 - **Embedding is the capacity plan.** It was the slowest step in both ingestion and freshness (Results 3 and 5), so it gets its own scaling, batching and backpressure, separate from the search cluster.
 - **Freshness through refresh intervals, not blocking writes.** Let the engine's refresh make documents visible, and alert on queue lag. Making every write wait for visibility backed the queue up by a minute (Result 5).
 - **Deletes and permissions from day one.** Change capture has to carry deletions and permission changes, not just new content, and the retrieval service has to filter by permission on every query. Reindexing everything is also a normal operation: you'll do it every time you change the embedding model.
-- **Evaluation as part of the system.** A set of labelled queries from your own data, scored on every change to models, weights or chunking, plus latency per stage, not just per search.
+- **Evaluation as part of the system.** A set of labelled queries from your own data, including exact lookups in the proportion users type them, scored on every change to models, weights or chunking, plus latency per stage, not just per search.
 
 That's a sketch, not a benchmark. Ingestion design deserves a post of its own: backpressure, reindexing without downtime, consistency between engines, and how deletions and permission changes reach the index.
 
 ## What I'd take from this
 
 1. **Treat hybrid search as a hypothesis, not a default.** Build a few hundred labelled queries from your own data and measure. If keyword search is weak on your data, hybrid can hurt.
-2. **If you use hybrid, tune the weights, and use rank fusion rather than adding scores.**
+2. **If you use hybrid, tune the weights, and use rank fusion rather than adding scores.** But tune them on a query mix that includes exact lookups, or give lookups their own path: a weight tuned on questions alone made hybrid miss codes.
 3. **Profile the whole pipeline before tuning the database.** Shaving a few milliseconds off search is invisible next to 100 ms of query embedding or a second of reranking.
 4. **Treat model size as a cost decision.** It was the biggest quality lever I found, and also the biggest cost.
 5. **Rerank fewer candidates,** and check whether the reranker helps on your data at all.
@@ -326,6 +361,7 @@ uv run python -m bench.fusion_check --dataset fiqa       # exact vs HNSW, keywor
 uv run python -m bench.fair_load --budgets 2,4 --repeats 2 --datasets scifact,fiqa
 uv run python -m bench.model_sweep --dataset fiqa --model bge-large-en-v1.5
 uv run python -m bench.significance --dataset fiqa --models bge-small-en-v1.5
+uv run python -m bench.exact_match --dataset fiqa --models bge-small-en-v1.5,bge-large-en-v1.5
 ```
 
 The bigger models need downloading first; the README says how.
@@ -338,7 +374,7 @@ The bigger models need downloading first; the README says how.
 | Query benchmark, per dataset | about an hour, mostly the reranker (1.3–1.7 s per query, 3 rounds) |
 | Equal-CPU load test, both datasets | about 1.5 hours, including engine restarts |
 | Model sweep, one large model on FiQA | about 2.5 hours on the laptop GPU, mostly embedding |
-| Freshness tests, confidence intervals, weight sweep | a few minutes each |
+| Freshness tests, confidence intervals, weight sweep, exact-identifier tests | a few minutes each |
 
 **Where the raw measurements are:**
 
@@ -347,5 +383,6 @@ The bigger models need downloading first; the README says how.
 | [`results/REPORT_scifact.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/REPORT_scifact.md), [`results/REPORT_fiqa.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/REPORT_fiqa.md) | Results 1, 3 and 5: ingestion, latency, quality, rerank depth, freshness |
 | [`results/MODELS.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/MODELS.md) | Result 2: five embedding models |
 | [`results/significance_*.json`](https://github.com/NishitHada/retrieval-latency-lab/tree/main/results) | Confidence intervals |
+| [`results/EXACT_MATCH.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/EXACT_MATCH.md) | Exact-identifier tests |
 | [`results/FAIR_LOAD.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/FAIR_LOAD.md) | Result 4: equal-CPU load test |
 | [`results/*.json`](https://github.com/NishitHada/retrieval-latency-lab/tree/main/results) | Every run's raw numbers and environment |
