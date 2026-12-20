@@ -38,7 +38,7 @@ If you've built distributed systems, these are familiar ideas: sharding, leader/
 
 ## Why round-robin doesn't work
 
-Kubernetes already knows how to scale a service: run replicas, put a load balancer in front, spread requests evenly. That works because HTTP requests are, in the words of Robert Shaw's talk "Distributed inference with llm-d's well-lit paths" (Red Hat AI), **fast, uniform and cheap**. His slide puts numbers on the difference: typical microservices handle **3–4 orders of magnitude more requests per second**, and an LLM request is **6–9 orders of magnitude more expensive**.
+Kubernetes already knows how to scale a service: run replicas, put a load balancer in front, spread requests evenly. That works because HTTP requests are, in the words of Robert Shaw's talk ["Distributed inference with llm-d's well-lit paths"](https://www.youtube.com/watch?v=_xAXb70d4-0) (Red Hat AI), **fast, uniform and cheap**. His slide puts numbers on the difference: typical microservices handle **3–4 orders of magnitude more requests per second**, and an LLM request is **6–9 orders of magnitude more expensive**.
 
 LLM requests break all three assumptions:
 
@@ -123,7 +123,7 @@ Not every deployment needs every path. Wide expert parallelism is for DeepSeek-c
 
 The architectures, benchmarks and production figures in this post are other teams' work; the explanations and charts are mine, redrawn from their numbers.
 
-- **Robert Shaw** (Red Hat AI), "Distributed inference with llm-d's well-lit paths" (talk and slides). Source of the llm-d architecture, the four well-lit paths, the 6–9 orders-of-magnitude comparison and the gpt-oss-20b prefill/decode benchmark.
+- **Robert Shaw** (Red Hat AI), ["Distributed inference with llm-d's well-lit paths"](https://www.youtube.com/watch?v=_xAXb70d4-0) (talk and slides). Source of the llm-d architecture, the four well-lit paths, the 6–9 orders-of-magnitude comparison and the gpt-oss-20b prefill/decode benchmark.
 - **The llm-d project and community**, founded by Google, NVIDIA, IBM Research, CoreWeave and Red Hat: [What is llm-d?](https://redhat.com/en/topics/ai/what-is-llm-d) and [What is distributed inference?](https://www.redhat.com/en/topics/ai/what-is-distributed-inference) (Red Hat), and [Kubernetes as AI infrastructure: Google Cloud, llm-d, and the CNCF](https://cloud.google.com/blog/products/containers-kubernetes/llm-d-officially-a-cncf-sandbox-project) (Google Cloud).
 - **DeepSeek**, whose published profile is the dual-batch-overlap diagram shown in the llm-d talk.
 - **Amazon**: [How Amazon scaled Rufus by building multi-node inference using AWS Trainium chips and vLLM](https://aws.amazon.com/blogs/machine-learning/how-amazon-scaled-rufus-by-building-multi-node-inference-using-aws-trainium-chips-and-vllm) (AWS Machine Learning blog).

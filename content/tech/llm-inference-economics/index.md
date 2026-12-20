@@ -64,7 +64,7 @@ That's why the most expensive tier isn't simply a smaller batch on the same GPUs
 
 ## Hardware: price per hour is the wrong number
 
-The second lever is which GPU you buy. Timothée Lacroix's 2023 talk, ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://home.mlops.community/home/videos/exploring-the-latencythroughput-and-cost-space-for-llm-inference), includes a test that makes the point well. He served Mistral 7B with vLLM, untuned, on an A10 ($0.60 an hour in his example) and an H100 ($2.00), and measured queries per second against latency. At human reading speed, read from his chart:
+The second lever is which GPU you buy. Timothée Lacroix's 2023 talk, ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://www.youtube.com/watch?v=mYRqvB1_gRk), includes a test that makes the point well. He served Mistral 7B with vLLM, untuned, on an A10 ($0.60 an hour in his example) and an H100 ($2.00), and measured queries per second against latency. At human reading speed, read from his chart:
 
 ![Mistral 7B at reading speed: the H100 costs 3.3× an A10 per hour, serves ~3.3× the queries per second, and comes out at about the same cost per million queries, around $44](a10-vs-h100.png)
 
@@ -112,4 +112,4 @@ The data in this post comes from these sources; the charts are mine, redrawn fro
 - **OpenAI**: [Fast mode](https://openai.com/api-fast-mode/), [Ultrafast mode guide](https://developers.openai.com/api/docs/guides/ultrafast-mode) and [Previewing Ultrafast](https://openai.com/index/previewing-ultrafast/). Source of the tier prices and speed claims.
 - **Cerebras**: [WSE-3 specifications](https://cerebras.net/chip/).
 - **NVIDIA**: [Blackwell leads on new SemiAnalysis InferenceMAX benchmarks](https://developer.nvidia.com/blog/nvidia-blackwell-leads-on-new-semianalysis-inferencemax-benchmarks). Source of the 5× software improvement figure.
-- **Timothée Lacroix** (Mistral AI), ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://home.mlops.community/home/videos/exploring-the-latencythroughput-and-cost-space-for-llm-inference), MLOps Community, October 2023. Source of the A10 vs H100 test and the throughput–latency plane.
+- **Timothée Lacroix** (Mistral AI), ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://www.youtube.com/watch?v=mYRqvB1_gRk), MLOps Community, October 2023 ([event page](https://home.mlops.community/home/videos/exploring-the-latencythroughput-and-cost-space-for-llm-inference)). Source of the A10 vs H100 test and the throughput–latency plane.
