@@ -12,7 +12,7 @@ This is the last part of a three-part series on how LLMs are served. [Part 1](..
 
 - **vLLM runs at real scale.** Amazon served its Rufus shopping assistant on tens of thousands of AWS Trainium chips with vLLM for Prime Day. LinkedIn reports thousands of hosts and 50+ GenAI features. Meta runs vLLM with prefill and decode on separate hosts for production traffic. Roblox processes over a billion tokens a week.
 - **Ordinary load balancing assumes requests are fast, uniform and cheap.** LLM requests are none of those: a slide in Red Hat's llm-d talk puts them at **6–9 orders of magnitude** more expensive per request than typical web requests.
-- **llm-d** is a Kubernetes-native layer that routes requests to the vLLM pod most likely to already hold their context, and packages the patterns big AI labs use into four "well-lit paths".
+- **llm-d** is a Kubernetes-native layer that routes requests to the vLLM pod most likely to already hold their context, and packages the patterns big AI labs use into "well-lit paths": four in the talk this post draws on, ten in the current docs.
 - **Splitting prefill and decode is a tradeoff, not a free win.** On gpt-oss-20b, it gave ~20% lower latency and ~25% more throughput per GPU in the middle of the range, but lost at the lowest per-user speeds.
 
 ## vLLM in production
@@ -50,13 +50,13 @@ Round-robin ignores all three. It sends your next chat turn to a random replica 
 
 ## llm-d: an LLM-aware layer for Kubernetes
 
-[llm-d](https://redhat.com/en/topics/ai/what-is-llm-d) is an open-source, Kubernetes-native framework for running a cluster of vLLM servers. It was started by Google, NVIDIA, IBM Research, CoreWeave and Red Hat. It doesn't replace vLLM. vLLM still runs each server; llm-d decides which server gets which request, and how the servers are arranged.
+[llm-d](https://llm-d.ai/docs) is an open-source, Kubernetes-native framework for running a cluster of model servers, usually vLLM (its docs say it also runs SGLang). It was founded by Red Hat, Google Cloud, IBM Research, CoreWeave and NVIDIA, and is now a CNCF Sandbox project. It doesn't replace vLLM. vLLM still runs each server; llm-d decides which server gets which request, and how the servers are arranged.
 
 ![A client request goes to a Kubernetes gateway, which asks the inference scheduler (EPP) which vLLM pod to use; the scheduler picks the pod that already holds the prompt's prefix; optional prefill and decode pods exchange KV cache over RDMA; evicted KV blocks spill to CPU RAM and shared storage, tracked by a cluster-wide index](llm-d-flow.png)
 
 It plugs into Kubernetes' standard **Gateway API**. A request reaches the gateway (Envoy, for example), which asks llm-d's **inference scheduler**, the endpoint picker (EPP), where to send it. Google's GKE Inference Gateway uses the same scheduler; Google describes it as weighing real-time KV-cache hit rates, in-flight requests and queue depth.
 
-The llm-d team calls its patterns **well-lit paths**: the techniques large labs use to serve models, packaged so others can use them. There are four.
+The llm-d team calls its patterns **well-lit paths**: the techniques large labs use to serve models, packaged so others can use them. Robert Shaw's talk covers four, described below. The project has added more since: the [current docs](https://llm-d.ai/docs) (v1.1) list ten, including routing by predicted latency, a tiered prefix cache, peer-to-peer prefix-cache sharing and multimodal serving, plus guides for specific models such as DeepSeek and Qwen. Each comes with a recipe and benchmarks against a baseline setup.
 
 ### 1. Intelligent scheduling
 
@@ -123,8 +123,8 @@ Not every deployment needs every path. Wide expert parallelism is for DeepSeek-c
 
 The architectures, benchmarks and production figures in this post are other teams' work; the explanations and charts are mine, redrawn from their numbers.
 
-- **Robert Shaw** (Red Hat AI), ["Distributed inference with llm-d's well-lit paths"](https://www.youtube.com/watch?v=_xAXb70d4-0) (talk and slides). Source of the llm-d architecture, the four well-lit paths, the 6–9 orders-of-magnitude comparison and the gpt-oss-20b prefill/decode benchmark.
-- **The llm-d project and community**, founded by Google, NVIDIA, IBM Research, CoreWeave and Red Hat: [What is llm-d?](https://redhat.com/en/topics/ai/what-is-llm-d) and [What is distributed inference?](https://www.redhat.com/en/topics/ai/what-is-distributed-inference) (Red Hat), and [Kubernetes as AI infrastructure: Google Cloud, llm-d, and the CNCF](https://cloud.google.com/blog/products/containers-kubernetes/llm-d-officially-a-cncf-sandbox-project) (Google Cloud).
+- **Robert Shaw** (Red Hat AI), ["Distributed inference with llm-d's well-lit paths"](https://www.youtube.com/watch?v=_xAXb70d4-0) (talk and slides). Source of the llm-d architecture, the four well-lit paths covered here, the 6–9 orders-of-magnitude comparison and the gpt-oss-20b prefill/decode benchmark.
+- **The llm-d project and community**: the [llm-d documentation](https://llm-d.ai/docs), source of the current list of well-lit paths. Also [What is llm-d?](https://redhat.com/en/topics/ai/what-is-llm-d) and [What is distributed inference?](https://www.redhat.com/en/topics/ai/what-is-distributed-inference) (Red Hat), and [Kubernetes as AI infrastructure: Google Cloud, llm-d, and the CNCF](https://cloud.google.com/blog/products/containers-kubernetes/llm-d-officially-a-cncf-sandbox-project) (Google Cloud).
 - **DeepSeek**, whose published profile is the dual-batch-overlap diagram shown in the llm-d talk.
 - **Amazon**: [How Amazon scaled Rufus by building multi-node inference using AWS Trainium chips and vLLM](https://aws.amazon.com/blogs/machine-learning/how-amazon-scaled-rufus-by-building-multi-node-inference-using-aws-trainium-chips-and-vllm) (AWS Machine Learning blog).
 - **LinkedIn Engineering**: [How we leveraged vLLM to power our GenAI applications](https://www.linkedin.com/blog/engineering/ai/how-we-leveraged-vllm-to-power-our-genai-applications).
