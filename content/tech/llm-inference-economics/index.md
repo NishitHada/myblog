@@ -1,7 +1,7 @@
 ---
 title: "LLM inference, part 2: why faster AI costs more"
 date: 2026-12-21T01:10:00+05:30
-draft: true
+draft: false
 tags: ["LLM inference", "vLLM", "GPUs", "economics", "benchmarks"]
 summary: "OpenAI now charges 2× for its Fast tier and 6× for Ultrafast. Open vLLM benchmarks show why: making each user faster cuts how many tokens a GPU produces, and below a point no amount of money buys more speed from a GPU."
 ---

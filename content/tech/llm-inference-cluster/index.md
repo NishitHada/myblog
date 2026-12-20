@@ -1,7 +1,7 @@
 ---
 title: "LLM inference, part 3: from one server to a cluster"
 date: 2026-12-21T01:20:00+05:30
-draft: true
+draft: false
 tags: ["LLM inference", "vLLM", "llm-d", "Kubernetes", "distributed systems"]
 summary: "What vLLM looks like in production at Amazon, LinkedIn, Meta and Roblox, why ordinary Kubernetes load balancing wastes its strengths, and how llm-d's 'well-lit paths' (cache-aware routing, prefill/decode split, KV cache tiering, wide expert parallelism) make a cluster of vLLM servers act like one."
 ---
@@ -123,7 +123,7 @@ Not every deployment needs every path. Wide expert parallelism is for DeepSeek-c
 
 The architectures, benchmarks and production figures in this post are other teams' work; the explanations and charts are mine, redrawn from their numbers.
 
-- **Robert Shaw** (Red Hat AI), "Distributed inference with llm-d's well-lit paths" (talk and slides): <!-- TODO: add the talk's public link --> Source of the llm-d architecture, the four well-lit paths, the 6–9 orders-of-magnitude comparison and the gpt-oss-20b prefill/decode benchmark.
+- **Robert Shaw** (Red Hat AI), "Distributed inference with llm-d's well-lit paths" (talk and slides). Source of the llm-d architecture, the four well-lit paths, the 6–9 orders-of-magnitude comparison and the gpt-oss-20b prefill/decode benchmark.
 - **The llm-d project and community**, founded by Google, NVIDIA, IBM Research, CoreWeave and Red Hat: [What is llm-d?](https://redhat.com/en/topics/ai/what-is-llm-d) and [What is distributed inference?](https://www.redhat.com/en/topics/ai/what-is-distributed-inference) (Red Hat), and [Kubernetes as AI infrastructure: Google Cloud, llm-d, and the CNCF](https://cloud.google.com/blog/products/containers-kubernetes/llm-d-officially-a-cncf-sandbox-project) (Google Cloud).
 - **DeepSeek**, whose published profile is the dual-batch-overlap diagram shown in the llm-d talk.
 - **Amazon**: [How Amazon scaled Rufus by building multi-node inference using AWS Trainium chips and vLLM](https://aws.amazon.com/blogs/machine-learning/how-amazon-scaled-rufus-by-building-multi-node-inference-using-aws-trainium-chips-and-vllm) (AWS Machine Learning blog).
