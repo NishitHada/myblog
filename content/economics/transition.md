@@ -18,4 +18,4 @@ In terms of effort, clothing < mobility < food << housing, because of the amount
 
 I think of this process as a directed graph, ie, to make production cheap, we will first need to invest in chip manufacturing & factory producing robots & energy generators like solar & wind.
 
-If planned properly, this could be our species chance at eternal peace & prosperity. I left unchecked, it could very quickly become a dystopia where the rich & the powerful hog resources & create armies to protect themselves.
+If planned properly, this could be our species chance at eternal peace & prosperity. If left unchecked, it could very quickly become a dystopia where the rich & the powerful hog resources & create armies to protect themselves.
