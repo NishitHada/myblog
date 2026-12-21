@@ -19,6 +19,7 @@ minify:
 
 params:
   env: production
+  mainSections: [tech, economics, projects, posts]
   title: "Nishit's Blog"
   description: "Notes on backend engineering, distributed systems, and building things."
   keywords: [Blog, Engineering, Backend, Distributed Systems]
