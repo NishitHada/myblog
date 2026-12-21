@@ -24,8 +24,8 @@ params:
   keywords: [Blog, Engineering, Backend, Distributed Systems]
   author: "Nishit"
   DateFormat: "January 2, 2006"
-  defaultTheme: dark
-  disableThemeToggle: true
+  defaultTheme: auto
+  disableThemeToggle: false
   ShowReadingTime: true
   ShowShareButtons: false
   ShowPostNavLinks: true
@@ -52,7 +52,7 @@ params:
     iconHeight: 35
 
   homeInfoParams:
-    Title: "Hi, I'm Nishit 👋"
+    Title: "Hi, I'm Nishit"
     Content: "I write about backend engineering, distributed systems, and things I build. Senior Backend Engineer working with Ruby on Rails, Elixir, Go, and AWS."
 
   socialIcons:
