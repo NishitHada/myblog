@@ -16,7 +16,7 @@ The code, raw results and reports are on GitHub: [NishitHada/retrieval-latency-l
 
 - **Hybrid search isn't a free win.** On financial Q&A it made results clearly worse than vector search alone, and tuning the weights only brought it back level. On scientific claims it only helped once the weights were tuned.
 - **Bigger embedding models didn't change that story much.** A 10x bigger model lifted vector search a lot; tuned hybrid caught up with one model family and edged ahead with another, by about 0.01. Untuned hybrid scored lower with every model.
-- **The database was the cheapest part.** Search took 4–9 ms. Embedding the query took 12–107 ms, reranking took 1.3 s, and embedding the documents was 95% of ingestion time.
+- **The database was the cheapest part.** Search took 4–9 ms. Embedding the query took 12–107 ms, reranking took 1.3 s, and embedding the documents was 95% of ingestion time. A laptop GPU made reranking and embedding about 8x faster, and search was still the cheapest step.
 - **But vector search mostly can't find exact codes.** Searching for an identifier that occurs in one document, vector search found it in the top 10 only 11% (finance) to 41% (science) of the time, against 81–97% for BM25. Hybrid with weights tuned on natural-language questions was nearly as blind.
 - **Two engines gave less capacity than one** when I gave both the same CPU budget. My first test said the opposite, because I had accidentally given the two-engine setup twice the CPUs.
 
@@ -98,7 +98,7 @@ Equal votes are just the default, so I tried giving the keyword list 0.1 to 1.5 
 
 ### The reranker
 
-The reranker flipped the same way. On science it scored 0.695, below plain hybrid. On finance it scored 0.371, above hybrid but still below vector only. And it cost 1.3–1.7 s per query on CPU, against about 5 ms for the search itself.
+The reranker flipped the same way. On science it scored 0.695, below plain hybrid. On finance it scored 0.371, above hybrid but still below vector only. And it cost 1.3–1.7 s per query on CPU, against about 5 ms for the search itself (on a laptop GPU, 170–200 ms: see Result 3).
 
 The more useful finding is what happens as you rerank more candidates. I varied the number on the first 100 test queries of each dataset:
 
@@ -112,7 +112,7 @@ The more useful finding is what happens as you rerank more candidates. I varied 
 | 50 | 1,738 ms | 0.717 | 1,287 ms | 0.393 |
 | 100 | 2,988 ms | 0.716 | 2,069 ms | 0.387 |
 
-The cost grows in a straight line with the number of candidates. The quality doesn't:
+The cost grows in a straight line with the number of candidates. On a laptop GPU (RTX 3060) every row was about 8x faster, 35, 69 and 166 ms for 10, 20 and 50 candidates on finance, but grew the same way. The quality doesn't:
 
 - **On finance,** reranking helped a little, and all of the gain came from the first 20 candidates. Past that I paid more for nothing.
 - **On science,** reranking made results worse at every depth, and worse the more candidates it saw.
@@ -234,7 +234,7 @@ Once I had the stage timings, the bigger story was where the time went.
 | Elasticsearch bulk load | 20 s |
 | Qdrant upsert + HNSW build | 43 s |
 
-In this setup (CPU embedding, then indexing into both engines), embedding was 95% of ingestion time. A GPU fleet or a hosted embedding API would shrink that share, but it's still the step to plan capacity around. With bge-large it took 2 h 16 min, even on the laptop's GPU, while Qdrant still loaded and indexed the larger vectors in under 2 minutes.
+In this setup (CPU embedding, then indexing into both engines), embedding was 95% of ingestion time. On a laptop GPU it took 3.6 minutes instead of 30, and its share fell to 74%: still the step to plan capacity around. With bge-large it took 2 h 16 min, even on the laptop's GPU, while Qdrant still loaded and indexed the larger vectors in under 2 minutes.
 
 **One query (finance, median):**
 
@@ -247,6 +247,27 @@ In this setup (CPU embedding, then indexing into both engines), embedding was 95
 | Rerank 50 candidates, CPU | 1,306 ms |
 
 The bigger model's 0.05 gain on finance cost about 8x the query-embedding time on CPU. That might be worth it; the point is that it's a cost decision, and it moved both speed and quality more than any database setting I tried.
+
+### Does a GPU change this?
+
+The obvious objection is that nobody reranks on a laptop CPU. So I reran ingestion, the query benchmark and the freshness tests on a Windows laptop with an RTX 3060 GPU (6 GB, CUDA, under WSL2), with the same code, models and Docker limits. Only the models moved to the GPU; Elasticsearch and Qdrant still ran on 2 CPUs each. Quality matched the M1 to within 0.006 nDCG, so the timings compare directly.
+
+**Finance, median:**
+
+| Stage | M1 (CPU) | RTX 3060 (GPU) |
+|---|---:|---:|
+| Search (vector or hybrid) | 5–8 ms | 4–8 ms |
+| Embed the query, small model | 15 ms | 18 ms |
+| Rerank 10 candidates | 272 ms | 35 ms |
+| Rerank 50 candidates | 1,287 ms | 166 ms |
+| Embed all 63,725 chunks | 30 min | 3.6 min |
+
+- **The GPU made reranking and document embedding about 8x faster.**
+- **It didn't help embed one short query with the small model** (14–18 ms on the GPU, 15–23 ms on the M1's CPU). For one short input, starting work on the GPU costs about as much as the work.
+- **Search was still the cheapest step.** Reranking 50 candidates went from over 100x the search to 25–50x. Even 10 candidates cost about 5x the search.
+- **Freshness didn't move.** The delay before a document is searchable is Elasticsearch's refresh, not the embedding model.
+
+So the GPU changes the size of the gap, not its direction. Comparison: [HARDWARE.md](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/HARDWARE.md).
 
 ## Result 4: two engines gave less capacity than one
 
@@ -305,7 +326,7 @@ Raw results: the freshness sections of [REPORT_fiqa.md](https://github.com/Nishi
 
 ## Caveats
 
-- **One laptop.** A production cluster with dedicated nodes and GPUs will be faster, mostly in embedding and reranking, and will scale differently under load.
+- **Two laptops.** Most results come from an M1; I reran the timing tests on an RTX 3060 laptop (*Does a GPU change this?*). A production cluster with dedicated nodes and server GPUs will be faster again, mostly in embedding and reranking, and will scale differently under load.
 - **Two datasets.** Both are public benchmarks. Your queries, documents and vocabulary are what matter.
 - **General-purpose models.** Two embedding families and one off-the-shelf reranker. A finance-tuned embedding model or reranker could change the finance results.
 - **Benchmark queries, not your users'.** The BEIR queries come with human relevance labels, but your users ask differently. Both sets are mostly full sentences; the exact-identifier tests were built from the corpora, not from real lookup traffic.
@@ -348,6 +369,7 @@ Everything in this post can be rerun from the [repository](https://github.com/Ni
 - [uv](https://docs.astral.sh/uv/), which installs Python 3.12 and the pinned dependencies
 - About 10 GB of disk for the datasets, models and embeddings
 - I ran it on an Apple M1 with 16 GB. PyTorch is pinned below 2.9, because newer builds crashed on the Apple GPU under macOS 14.
+- For an NVIDIA GPU, run it under Linux or WSL2 on Windows with `DEVICE=cuda`; the README has the steps.
 
 **Commands:**
 
@@ -384,5 +406,6 @@ The bigger models need downloading first; the README says how.
 | [`results/MODELS.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/MODELS.md) | Result 2: five embedding models |
 | [`results/significance_*.json`](https://github.com/NishitHada/retrieval-latency-lab/tree/main/results) | Confidence intervals |
 | [`results/EXACT_MATCH.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/EXACT_MATCH.md) | Exact-identifier tests |
+| [`results/HARDWARE.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/HARDWARE.md) | M1 vs RTX 3060 laptop, stage by stage |
 | [`results/FAIR_LOAD.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/FAIR_LOAD.md) | Result 4: equal-CPU load test |
 | [`results/*.json`](https://github.com/NishitHada/retrieval-latency-lab/tree/main/results) | Every run's raw numbers and environment |
