@@ -53,7 +53,7 @@ params:
 
   homeInfoParams:
     Title: "Hi, I'm Nishit"
-    Content: "I write about backend engineering, distributed systems, and things I build. Senior Backend Engineer working with Ruby on Rails, Elixir, Go, and AWS."
+    Content: "I write about backend engineering, distributed systems, and things I build. Senior Backend Engineer working with Ruby on Rails, Elixir, Go, Python, and AWS."
 
   socialIcons:
     - name: github
