@@ -234,7 +234,7 @@ Once I had the stage timings, the bigger story was where the time went.
 | Elasticsearch bulk load | 20 s |
 | Qdrant upsert + HNSW build | 43 s |
 
-In this setup (CPU embedding, then indexing into both engines), embedding was 95% of ingestion time. On a laptop GPU it took 3.6 minutes instead of 30, and its share fell to 74%: still the step to plan capacity around. With bge-large it took 2 h 16 min, even on the laptop's GPU, while Qdrant still loaded and indexed the larger vectors in under 2 minutes.
+In this setup (CPU embedding, then indexing into both engines), embedding was 95% of ingestion time. On a laptop GPU it took 3.6 minutes instead of 30, and its share fell to 74%: still the step to plan capacity around. With bge-large it took 2 h 16 min on the M1's GPU (34 min on the RTX 3060), while Qdrant still loaded and indexed the larger vectors in under 2 minutes.
 
 **One query (finance, median):**
 
@@ -242,15 +242,16 @@ In this setup (CPU embedding, then indexing into both engines), embedding was 95
 |---|---:|
 | Vector search | 6–9 ms |
 | Embed the query, small model, CPU | 12 ms |
-| Embed the query, large model, GPU | 54 ms |
+| Embed the query, large model, M1 GPU | 54 ms |
+| Embed the query, large model, RTX 3060 GPU | 12 ms |
 | Embed the query, large model, CPU | 107 ms |
 | Rerank 50 candidates, CPU | 1,306 ms |
 
-The bigger model's 0.05 gain on finance cost about 8x the query-embedding time on CPU. That might be worth it; the point is that it's a cost decision, and it moved both speed and quality more than any database setting I tried.
+The bigger model's 0.05 gain on finance cost about 8x the query-embedding time on CPU. On the RTX 3060 it embedded a query in 12 ms, about what the small model took on CPU, so with a GPU the per-query price mostly disappears and the cost becomes the GPU itself. Either way it's a cost decision, and it moved both speed and quality more than any database setting I tried.
 
 ### Does a GPU change this?
 
-The obvious objection is that nobody reranks on a laptop CPU. So I reran ingestion, the query benchmark and the freshness tests on a Windows laptop with an RTX 3060 GPU (6 GB, CUDA, under WSL2), with the same code, models and Docker limits. Only the models moved to the GPU; Elasticsearch and Qdrant still ran on 2 CPUs each. Quality matched the M1 to within 0.006 nDCG, so the timings compare directly.
+The obvious objection is that nobody reranks on a laptop CPU. So I reran ingestion, the query benchmark, the freshness tests and the bge-large sweep on a Windows laptop with an RTX 3060 GPU (6 GB, CUDA, under WSL2), with the same code, models and Docker limits. Only the models moved to the GPU; Elasticsearch and Qdrant still ran on 2 CPUs each. Quality matched the M1 to within 0.006 nDCG, so the timings compare directly.
 
 **Finance, median:**
 
@@ -258,12 +259,13 @@ The obvious objection is that nobody reranks on a laptop CPU. So I reran ingesti
 |---|---:|---:|
 | Search (vector or hybrid) | 5–8 ms | 4–8 ms |
 | Embed the query, small model | 15 ms | 18 ms |
+| Embed the query, large model | 107 ms | 12 ms |
 | Rerank 10 candidates | 272 ms | 35 ms |
 | Rerank 50 candidates | 1,287 ms | 166 ms |
 | Embed all 63,725 chunks | 30 min | 3.6 min |
 
 - **The GPU made reranking and document embedding about 8x faster.**
-- **It didn't help embed one short query with the small model** (14–18 ms on the GPU, 15–23 ms on the M1's CPU). For one short input, starting work on the GPU costs about as much as the work.
+- **It didn't help embed one short query with the small model** (14–18 ms on the GPU, 15–23 ms on the M1's CPU). For one short input, starting work on the GPU costs about as much as the work. **The large model is different:** 12 ms on the GPU against 83 ms on the same laptop's CPU, and about 4x faster than the M1's GPU.
 - **Search was still the cheapest step.** Reranking 50 candidates went from over 100x the search to 25–50x. Even 10 candidates cost about 5x the search.
 - **Freshness didn't move.** The delay before a document is searchable is Elasticsearch's refresh, not the embedding model.
 
@@ -355,7 +357,7 @@ That's a sketch, not a benchmark. Ingestion design deserves a post of its own: b
 1. **Treat hybrid search as a hypothesis, not a default.** Build a few hundred labelled queries from your own data and measure. If keyword search is weak on your data, hybrid can hurt.
 2. **If you use hybrid, tune the weights, and use rank fusion rather than adding scores.** But tune them on a query mix that includes exact lookups, or give lookups their own path: a weight tuned on questions alone made hybrid miss codes.
 3. **Profile the whole pipeline before tuning the database.** Shaving a few milliseconds off search is invisible next to 100 ms of query embedding or a second of reranking.
-4. **Treat model size as a cost decision.** It was the biggest quality lever I found, and also the biggest cost.
+4. **Treat model size as a cost decision.** It was the biggest quality lever I found, and also the biggest cost on CPU. On a GPU the large model embedded a query in 12 ms, so there the cost is the GPU, not the latency.
 5. **Rerank fewer candidates,** and check whether the reranker helps on your data at all.
 6. **Compare architectures at the same hardware budget.** I got this wrong first.
 
@@ -395,7 +397,7 @@ The bigger models need downloading first; the README says how.
 | Ingest SciFact / FiQA (small model, CPU) | 5 min / 31 min, almost all embedding |
 | Query benchmark, per dataset | about an hour, mostly the reranker (1.3–1.7 s per query, 3 rounds) |
 | Equal-CPU load test, both datasets | about 1.5 hours, including engine restarts |
-| Model sweep, one large model on FiQA | about 2.5 hours on the laptop GPU, mostly embedding |
+| Model sweep, one large model on FiQA | about 2.5 hours on the M1's GPU, mostly embedding (embedding took 34 min on an RTX 3060) |
 | Freshness tests, confidence intervals, weight sweep, exact-identifier tests | a few minutes each |
 
 **Where the raw measurements are:**
