@@ -1,6 +1,7 @@
 ---
 title: "Quality of Life Indicator"
 date: 2026-10-02T12:00:00+05:30
+weight: 50
 draft: false
 tags: ["maps", "data", "fastapi", "react"]
 summary: "Drop a pin on a map and get a composite quality-of-life score with a factor-by-factor breakdown."

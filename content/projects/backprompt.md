@@ -1,6 +1,7 @@
 ---
 title: "Backprompt"
 date: 2026-10-02T12:00:00+05:30
+weight: 60
 draft: false
 tags: ["ai", "developer-tools", "python", "react"]
 summary: "LeetCode for spec-driven development: write the spec, models build it blind, builds are graded by execution."

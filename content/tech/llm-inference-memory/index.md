@@ -1,6 +1,7 @@
 ---
 title: "LLM inference, part 1: serving is a memory problem"
 date: 2026-12-21T01:00:00+05:30
+weight: 20
 draft: false
 tags: ["LLM inference", "vLLM", "GPUs", "PagedAttention", "systems"]
 summary: "Why generating tokens is limited by GPU memory, not compute: the KV cache math, why batch size sets the cost, and how vLLM's PagedAttention borrowed virtual memory from operating systems to fix it."

@@ -1,6 +1,7 @@
 ---
 title: "Built For"
 date: 2026-10-02T12:00:00+05:30
+weight: 80
 draft: false
 tags: ["sports", "data", "javascript"]
 summary: "Enter your body measurements to see which sports and positions your build naturally suits."

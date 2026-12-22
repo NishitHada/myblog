@@ -1,6 +1,7 @@
 ---
 title: "LLM inference, part 3: from one server to a cluster"
 date: 2026-12-21T01:20:00+05:30
+weight: 40
 draft: false
 tags: ["LLM inference", "vLLM", "llm-d", "Kubernetes", "distributed systems"]
 summary: "What vLLM looks like in production at Amazon, LinkedIn, Meta and Roblox, why ordinary Kubernetes load balancing wastes its strengths, and how llm-d's 'well-lit paths' (cache-aware routing, prefill/decode split, KV cache tiering, wide expert parallelism) make a cluster of vLLM servers act like one."
