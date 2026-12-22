@@ -1,6 +1,7 @@
 ---
 title: "Prediction Market Fraud Lab"
 date: 2026-10-02T12:00:00+05:30
+weight: 70
 draft: false
 tags: ["simulation", "fraud", "markets", "javascript"]
 summary: "A fully simulated prediction market that demonstrates how fraud and manipulation work, and how surveillance tries to catch it."

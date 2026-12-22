@@ -1,6 +1,7 @@
 ---
 title: "I benchmarked hybrid search on my laptop. It wasn't always better."
 date: 2026-12-13T23:30:00+05:30
+weight: 10
 draft: false
 tags: ["RAG", "search", "Elasticsearch", "Qdrant", "benchmarks"]
 summary: "Measured latency, quality and cost for keyword, vector, hybrid and reranked retrieval on two public datasets. Hybrid lost on finance questions but was essential for exact codes, the database was the cheapest part of the pipeline, and adding a second engine reduced capacity."
