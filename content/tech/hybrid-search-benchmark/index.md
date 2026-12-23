@@ -15,8 +15,8 @@ The code, raw results and reports are on GitHub: [NishitHada/retrieval-latency-l
 
 ## TL;DR
 
-- **Hybrid search isn't a free win.** On financial Q&A it made results clearly worse than vector search alone, and tuning the weights only brought it back level. On scientific claims it only helped once the weights were tuned.
-- **Bigger embedding models didn't change that story much.** A 10x bigger model lifted vector search a lot; tuned hybrid caught up with one model family and edged ahead with another, by about 0.01. Untuned hybrid scored lower with every model.
+- **Hybrid search isn't a free win.** On financial Q&A it made results clearly worse than vector search alone, and tuning the weights only brought it back level. On scientific claims it only helped once the weights were tuned, and I tuned them on the same queries I scored, so treat that gain as promising rather than proven.
+- **Bigger embedding models didn't change that story much.** A 10x bigger model lifted vector search a lot; tuned hybrid caught up with one model family and edged ahead with another, by about 0.01, a gain measured on the queries the weights were tuned on. Untuned hybrid scored lower with every model.
 - **The database was the cheapest part.** Search took 4–9 ms. Embedding the query took 12–107 ms, reranking took 1.3 s, and embedding the documents was 95% of ingestion time. A laptop GPU made reranking and embedding about 8x faster, and search was still the cheapest step.
 - **But vector search mostly can't find exact codes.** Searching for an identifier that occurs in one document, vector search found it in the top 10 only 11% (finance) to 41% (science) of the time, against 81–97% for BM25. Hybrid with weights tuned on natural-language questions was nearly as blind.
 - **Two engines gave less capacity than one** when I gave both the same CPU budget. My first test said the opposite, because I had accidentally given the two-engine setup twice the CPUs.
@@ -31,7 +31,7 @@ Everything ran on one Apple M1 laptop (8 cores, 16 GB RAM), on AC power, in Dock
 
 Both engines used the same vector index settings: float32 HNSW, m=16, ef_construction=100, 200 candidates searched, 100 returned per branch, one shard.
 
-The embedding model was `bge-small-en-v1.5` (33M parameters, 384 dimensions) on CPU, and the reranker was `ms-marco-MiniLM-L-6-v2`, a common off-the-shelf cross-encoder. Documents were split into chunks of 400 tokens with a 64-token overlap, each carrying its document's title.
+The embedding model was `bge-small-en-v1.5` (33M parameters, 384 dimensions) on CPU, and the reranker was `ms-marco-MiniLM-L-6-v2`, a common off-the-shelf cross-encoder. Documents were split into chunks of 400 tokens with a 64-token overlap, each carrying its document's title. Counting in the model's own tokens matters: the model reads at most 512 tokens, and chunks sized in characters can overrun that on text dense with numbers or codes, where the end of the chunk is silently dropped.
 
 Two datasets from the BEIR benchmark, both with human relevance labels:
 
@@ -94,7 +94,7 @@ Raw results: [REPORT_scifact.md](https://github.com/NishitHada/retrieval-latency
 
 Equal votes are just the default, so I tried giving the keyword list 0.1 to 1.5 times the vector list's vote:
 
-- **Science:** the best hybrid reached 0.729 (keyword weight 0.3), against 0.708 for vector only. This one is a real gain.
+- **Science:** the best hybrid reached 0.729 (keyword weight 0.3), against 0.708 for vector only. That's the largest hybrid gain I found, but the weight was picked on these same queries (see *How sure are these numbers?*).
 - **Finance:** the best hybrid reached 0.396 (keyword weight 0.1), against 0.393 for vector only. It barely edged ahead, and only by giving keyword results almost no say.
 
 ### The reranker
@@ -118,7 +118,7 @@ The cost grows in a straight line with the number of candidates. On a laptop GPU
 - **On finance,** reranking helped a little, and all of the gain came from the first 20 candidates. Past that I paid more for nothing.
 - **On science,** reranking made results worse at every depth, and worse the more candidates it saw.
 
-A general-purpose reranker trained on web search isn't tuned for scientific claims or financial forum answers; a domain-tuned one might behave differently. And 100 queries is a small sample, so treat these as directions rather than precise numbers. The direction is the lesson: reranking more candidates is not a safe default.
+A general-purpose reranker trained on web search isn't tuned for scientific claims or financial forum answers; a domain-tuned one might behave differently. Two more limits: I reranked the hybrid results, not vector only, so this doesn't show whether reranking improves the strongest first stage; and the CPU timings are plain PyTorch in full precision, with no ONNX export or INT8 quantization, which is the usual way to make a CPU reranker cheaper without a GPU. And 100 queries is a small sample, so treat these as directions rather than precise numbers. The direction is the lesson: reranking more candidates is not a safe default.
 
 ## Result 2: "it's a laptop, with a small model"
 
@@ -154,7 +154,7 @@ Three things stand out:
 
 1. **The biggest jump came from the model, not the architecture.** On finance, bge-large lifted vector search from 0.393 to 0.443. No fusion trick came close to that.
 2. **Equal-weight hybrid scored below vector only on finance with every model.** For four of the five the gap is clearly bigger than the noise; for e5-large it isn't.
-3. **Tuned hybrid depends on the model.** With bge it tied vector only at best. With e5 it edged ahead by about 0.01 at both sizes, a small but real gain. So "hybrid doesn't help on finance" is too strong; "hybrid needs tuning, and the gain is small and model-dependent" is what the data supports.
+3. **Tuned hybrid depends on the model.** With bge it tied vector only at best. With e5 it edged ahead by about 0.01 at both sizes, a promising gain measured on the same queries the weight was tuned on. So "hybrid doesn't help on finance" is too strong; "hybrid needs tuning, and the gain is small and model-dependent" is what the data supports.
 
 ## How sure are these numbers?
 
@@ -178,9 +178,9 @@ The method is a paired bootstrap: resample the test queries with replacement 10,
 Bold means the interval excludes zero. What that changes:
 
 - **Equal-weight hybrid hurting finance is solid** for four of the five models. With e5-large the loss is within the noise.
-- **Equal-weight hybrid "helping" science is not.** The gain of about 0.01 in Result 1 is within the noise for every model. Only tuned hybrid clearly beat vector search on science.
-- **On finance, tuned bge hybrid really is a tie,** and the e5 gain of about 0.01 is real but small.
-- **The tuned numbers are flattering.** I picked the best weight on the same queries I scored, so a weight tuned on one set of queries and tested on new ones would do a little worse. A proper check splits the queries into tuning and test sets; I haven't done that yet.
+- **Equal-weight hybrid "helping" science is not.** The gain of about 0.01 in Result 1 is within the noise for every model. Only tuned hybrid beat vector search on science by more than the noise, and only in-sample (next point).
+- **On finance, tuned bge hybrid really is a tie,** and the e5 gain of about 0.01 is small and promising, not proven.
+- **The tuned numbers are in-sample.** I picked the best weight on the same queries I scored. The bootstrap captures how much the result depends on which queries are in the set, but not the advantage of choosing the winning weight on those same queries, so the bold tuned gains are promising rather than proven. The proper check freezes the weight on a tuning split and reports the interval on held-out queries; I haven't done that yet.
 
 The absolute scores are less certain than the differences: vector-only on finance with bge-small is 0.393, with an interval of 0.365 to 0.422. Comparing setups on the same queries cancels most of that out, which is why the paired intervals above are much narrower.
 
@@ -235,7 +235,7 @@ Once I had the stage timings, the bigger story was where the time went.
 | Elasticsearch bulk load | 20 s |
 | Qdrant upsert + HNSW build | 43 s |
 
-In this setup (CPU embedding, then indexing into both engines), embedding was 95% of ingestion time. On a laptop GPU it took 3.6 minutes instead of 30, and its share fell to 74%: still the step to plan capacity around. With bge-large it took 2 h 16 min on the M1's GPU (34 min on the RTX 3060), while Qdrant still loaded and indexed the larger vectors in under 2 minutes.
+In this setup (clean text from a benchmark, CPU embedding, then indexing into both engines), embedding was 95% of ingestion time. Real documents add steps this benchmark skipped: parsing PDFs and slides, OCR on scans, and often an LLM call per document for summaries or context. Those can easily outweigh embedding. On a laptop GPU it took 3.6 minutes instead of 30, and its share fell to 74%: still the step to plan capacity around. With bge-large it took 2 h 16 min on the M1's GPU (34 min on the RTX 3060), while Qdrant still loaded and indexed the larger vectors in under 2 minutes.
 
 **One query (finance, median):**
 
@@ -325,6 +325,8 @@ Embedding the document (44 ms at the median) was again the largest per-document 
 
 Then I tried `refresh=wait_for` on every write, which makes each write wait until the document is searchable. Each write then blocked for about a second, my single worker could no longer keep up with 5 documents per second, and the queue backed up: documents took 65 s at the median to become searchable. A setting meant to make data visible sooner made it visible much later, because it moved the wait into the writer.
 
+This measures the first moment a document can be found. A production pipeline usually has more than one moment: a document can be *first searchable* when its first chunk lands, *fully searchable* when the last chunk lands, and *ready* only after later steps such as an LLM summary finish. If users wait on a "ready" flag, measure all three before blaming the database: the remaining wait is often downstream of it.
+
 Raw results: the freshness sections of [REPORT_fiqa.md](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/REPORT_fiqa.md).
 
 ## Caveats
@@ -333,7 +335,8 @@ Raw results: the freshness sections of [REPORT_fiqa.md](https://github.com/Nishi
 - **Two datasets.** Both are public benchmarks. Your queries, documents and vocabulary are what matter.
 - **General-purpose models.** Two embedding families and one off-the-shelf reranker. A finance-tuned embedding model or reranker could change the finance results.
 - **Benchmark queries, not your users'.** The BEIR queries come with human relevance labels, but your users ask differently. Both sets are mostly full sentences; the exact-identifier tests were built from the corpora, not from real lookup traffic.
-- **Weights tuned on the test set.** The best-weight results are slightly optimistic (see *How sure are these numbers?*).
+- **Weights tuned on the test set.** The best-weight results are in-sample and slightly optimistic (see *How sure are these numbers?*).
+- **Clean text and a lean serving path.** The benchmark started from clean text with models loaded once and kept warm. Production services also parse files, call LLMs during ingestion, and sometimes reload models per request, pad every input to a fixed length or score one pair at a time. Those can cost more than anything measured here.
 
 ## What would I actually deploy?
 
@@ -343,12 +346,14 @@ This started as a system-design question, so here's where I'd start for an inter
 
 The decisions, and the result each one leans on:
 
-- **One engine to start.** Elasticsearch can do BM25, vector search and metadata filters in one place. At the same CPU budget, one engine beat two (Result 4), and it's one less system to run, secure and keep in sync. I'd add a separate vector engine only for a measured reason: vector search latency or recall you can't get otherwise, a scale where the vector index needs its own hardware, or features the main engine lacks.
+- **One engine to start.** Elasticsearch can do BM25, vector search and metadata filters in one place. At the same CPU budget, one engine beat two (Result 4), and it's one less system to run, secure and keep in sync. I'd add a separate vector engine only for a measured reason: vector search latency or recall you can't get otherwise, a scale where the vector index needs its own hardware, or features the main engine lacks. If you already run Postgres, pgvector plus its built-in full-text search is the other common single-engine start, which I didn't test: deletes and permissions stay transactional and a committed row is searchable at once, while Elasticsearch has the richer keyword analysis and scales to large shared corpora more easily.
 - **Hybrid behind a switch, with tuned weights, and a separate path for exact lookups.** Run keyword and vector search in parallel and fuse by rank in the retrieval service, so the weights can change without reindexing. How much keyword search counts is decided by your labelled queries (Result 1), but queries built around a code, ID or name need keyword or exact matching to win, whatever the tuned weight says (the exact-identifier section).
 - **Reranking off by default.** If an evaluation shows it helps, rerank a small number of candidates, and watch its latency budget (the reranker section).
 - **Embedding is the capacity plan.** It was the slowest step in both ingestion and freshness (Results 3 and 5), so it gets its own scaling, batching and backpressure, separate from the search cluster.
 - **Freshness through refresh intervals, not blocking writes.** Let the engine's refresh make documents visible, and alert on queue lag. Making every write wait for visibility backed the queue up by a minute (Result 5).
-- **Deletes and permissions from day one.** Change capture has to carry deletions and permission changes, not just new content, and the retrieval service has to filter by permission on every query. Reindexing everything is also a normal operation: you'll do it every time you change the embedding model.
+- **Deletes and permissions from day one.** Change capture has to carry deletions and permission changes, not just new content, and the retrieval service has to filter by permission on every query. Test that filter for recall, which this benchmark didn't: Qdrant and Elasticsearch apply filters during the vector index search, while pgvector's HNSW index filters afterwards, so a selective filter can return fewer results than asked for unless you enable its iterative scans.
+- **Reindexing as a routine.** You'll reindex every time you change the embedding model. Keep the raw files and chunking settings so you can, write the new index alongside the old one and switch over at once, so documents don't vanish while they're re-embedded. A schema with a fixed vector size (384 for bge-small, 1,024 for bge-large) needs a new column or index, not just a rerun.
+- **No fixed similarity thresholds.** A cutoff like "drop results below 0.4 cosine" only holds for one model's score distribution. Rank fusion produces rank-based scores with no absolute scale, and a new model shifts the distribution, so either change silently breaks the cutoff. Cap results by count, or recalibrate on labelled queries after every change.
 - **Evaluation as part of the system.** A set of labelled queries from your own data, including exact lookups in the proportion users type them, scored on every change to models, weights or chunking, plus latency per stage, not just per search.
 
 That's a sketch, not a benchmark. Ingestion design deserves a post of its own: backpressure, reindexing without downtime, consistency between engines, and how deletions and permission changes reach the index.
@@ -357,7 +362,7 @@ That's a sketch, not a benchmark. Ingestion design deserves a post of its own: b
 
 1. **Treat hybrid search as a hypothesis, not a default.** Build a few hundred labelled queries from your own data and measure. If keyword search is weak on your data, hybrid can hurt.
 2. **If you use hybrid, tune the weights, and use rank fusion rather than adding scores.** But tune them on a query mix that includes exact lookups, or give lookups their own path: a weight tuned on questions alone made hybrid miss codes.
-3. **Profile the whole pipeline before tuning the database.** Shaving a few milliseconds off search is invisible next to 100 ms of query embedding or a second of reranking.
+3. **Profile the whole pipeline before tuning the database.** Shaving a few milliseconds off search is invisible next to 100 ms of query embedding or a second of reranking, and if the results feed an LLM, next to its answer too. Then check what your serving code actually does: loading a model per request or padding every query to full length can cost more than the model itself.
 4. **Treat model size as a cost decision.** It was the biggest quality lever I found, and also the biggest cost on CPU. On a GPU the large model embedded a query in 12 ms, so there the cost is the GPU, not the latency.
 5. **Rerank fewer candidates,** and check whether the reranker helps on your data at all.
 6. **Compare architectures at the same hardware budget.** I got this wrong first.
