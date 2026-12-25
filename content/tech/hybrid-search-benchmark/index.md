@@ -4,7 +4,7 @@ date: 2026-12-13T23:30:00+05:30
 weight: 10
 draft: false
 tags: ["RAG", "search", "Elasticsearch", "Qdrant", "benchmarks"]
-summary: "Measured latency, quality and cost for keyword, vector, hybrid and reranked retrieval on two public datasets. Hybrid lost on finance questions but was essential for exact codes, the database was the cheapest part of the pipeline, and adding a second engine reduced capacity."
+summary: "Measured latency, quality and cost for keyword, vector, hybrid and reranked retrieval on two public datasets. Hybrid lost on finance questions but was essential for exact codes, the database was the cheapest part of the pipeline, and adding a second engine reduced capacity. Now with fuzzy matching and Postgres (pgvector) tested too."
 ---
 
 The standard advice for retrieval in RAG goes like this: vector search alone isn't enough, so add keyword search (hybrid), then put a reranker on top. I had a long conversation with an AI assistant about it, and it gave me confident latency estimates for every design: hybrid adds 20–40 ms, a reranker adds 50–300 ms, a two-engine setup costs 30–60 ms.
@@ -20,6 +20,8 @@ The code, raw results and reports are on GitHub: [NishitHada/retrieval-latency-l
 - **The database was the cheapest part.** Search took 4–9 ms. Embedding the query took 12–107 ms, reranking took 1.3 s, and embedding the documents was 95% of ingestion time. A laptop GPU made reranking and embedding about 8x faster, and search was still the cheapest step.
 - **But vector search mostly can't find exact codes.** Searching for an identifier that occurs in one document, vector search found it in the top 10 only 11% (finance) to 41% (science) of the time, against 81–97% for BM25. Hybrid with weights tuned on natural-language questions was nearly as blind.
 - **Two engines gave less capacity than one** when I gave both the same CPU budget. My first test said the opposite, because I had accidentally given the two-engine setup twice the CPUs.
+- **Fuzzy matching is a trade.** It took mistyped codes from 7% to 44% found on finance, and correctly typed ones from 81% down to 59%.
+- **Postgres can be that one engine, with the right extension.** pgvector matched Elasticsearch and Qdrant on finance; Postgres's built-in keyword search didn't, but the `pg_search` extension closed most of the gap. Watch the filters: at default settings, a strict filter returned 0.3 results out of 10.
 
 ## The setup
 
@@ -28,8 +30,9 @@ Everything ran on one Apple M1 laptop (8 cores, 16 GB RAM), on AC power, in Dock
 - **Elasticsearch 9.5** (free basic license), 2 CPUs and 3 GB of memory
 - **Qdrant 1.20**, 2 CPUs and 3 GB
 - **Redpanda** (a Kafka-compatible queue) for the freshness test
+- **Postgres 17** with pgvector, added later as a possible single engine (Result 6), 2 CPUs and 3 GB
 
-Both engines used the same vector index settings: float32 HNSW, m=16, ef_construction=100, 200 candidates searched, 100 returned per branch, one shard.
+All the engines used the same vector index settings: float32 HNSW, m=16, ef_construction=100, 200 candidates searched, 100 returned per branch, one shard.
 
 The embedding model was `bge-small-en-v1.5` (33M parameters, 384 dimensions) on CPU, and the reranker was `ms-marco-MiniLM-L-6-v2`, a common off-the-shelf cross-encoder. Documents were split into chunks of 400 tokens with a 64-token overlap, each carrying its document's title. Counting in the model's own tokens matters: the model reads at most 512 tokens, and chunks sized in characters can overrun that on text dense with numbers or codes, where the end of the chunk is silently dropped.
 
@@ -220,6 +223,31 @@ A real system needs a better signal than word count, for example checking whethe
 
 Raw results: [EXACT_MATCH.md](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/EXACT_MATCH.md).
 
+## Typos: what fuzzy matching fixes, and what it breaks
+
+Users also mistype. Elasticsearch has a one-line setting for that, `fuzziness`, which lets a query word match words a letter or two away. I ran the same queries with it off and on (`AUTO`), on clean text, with one artificial typo per query, and on the 300 exact codes. These numbers use the small model.
+
+![Fuzzy matching rescued mistyped codes but lost correctly typed ones, on financial Q&A](fuzzy-tradeoff.png)
+
+| Finance, keyword search (BM25) | Fuzzy off | Fuzzy on |
+|---|---:|---:|
+| Questions as written, nDCG@10 | 0.248 | 0.195 |
+| Questions with one typo, nDCG@10 | 0.210 | 0.193 |
+| Code typed correctly, right document in the top 10 | 81% | 59% |
+| Correct code inside a question | 68% | 34% |
+| Code with a typo | 7% | 44% |
+
+- **Embeddings weren't typo-proof.** One typo per question cost vector search 0.060 nDCG on finance, more than it cost plain BM25 (0.038).
+- **With fuzziness on, a typo barely mattered to BM25** (−0.002, within noise), and mistyped codes became findable.
+- **But everything typed correctly got worse on finance.** A near miss counts as a match: a search for `1099-S` put a document about `1099-B` first, and `40MPG` returned `30mpg`. The loss on clean questions was so large that fuzzy BM25 scored no better on the mistyped questions than plain BM25 did.
+- **Science was gentler.** Clean questions didn't change beyond noise, but bare codes still fell from 97% to 88%.
+- **It's slower.** Median BM25 latency went from 4.8 to 9.0 ms on finance and from 4.6 to 15.5 ms on science.
+- **Hybrid follows its keyword weight.** With the light tuned weight it barely noticed either way. With equal weights it inherited both the gains and the damage.
+
+So I'd leave fuzziness off by default, search exactly first, and fall back to fuzzy only when the exact search finds little or nothing. That fallback is my reading of the numbers; I haven't benchmarked it.
+
+Raw results: [FUZZY.md](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/FUZZY.md).
+
 ## Result 3: the database was the cheapest part
 
 Once I had the stage timings, the bigger story was where the time went.
@@ -329,12 +357,65 @@ This measures the first moment a document can be found. A production pipeline us
 
 Raw results: the freshness sections of [REPORT_fiqa.md](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/REPORT_fiqa.md).
 
+## Result 6: Postgres as the one engine
+
+If one engine beats two, the obvious next question is whether it can be the database you already run. I loaded the same chunks and the same embeddings (small model) into two Postgres 17 containers, each with the same 2 CPUs and 3 GB as Elasticsearch: one with pgvector and Postgres's built-in full-text search, and one (ParadeDB) with pgvector and the `pg_search` extension, which adds BM25 ranking.
+
+![Quality of vector and keyword search in Elasticsearch and Postgres on financial Q&A](postgres-vs-elasticsearch.png)
+
+**Finance, 57K documents:**
+
+| Setup | nDCG@10 | p50 | Peak QPS |
+|---|---:|---:|---:|
+| Vector, Elasticsearch | 0.388 | 6.1 ms | 554–595 |
+| Vector, pgvector | 0.398 | 3.8 ms | 583–587 |
+| Keyword, Elasticsearch BM25 | 0.248 | 4.9 ms | 689–691 |
+| Keyword, Postgres built-in | 0.184 | 33.0 ms | 47 |
+| Keyword, `pg_search` BM25 | 0.243 | 4.0 ms | 600–601 |
+| Hybrid, Elasticsearch | 0.348 | 6.8 ms | 262–283 |
+| Hybrid, built-in full-text | 0.324 | 36.5 ms | 42 |
+| Hybrid, `pg_search` | 0.358 | 7.8 ms | 268–270 |
+
+(Peak QPS is from two runs. Elasticsearch was measured again in the same session, so its numbers differ slightly from Result 4.)
+
+- **pgvector kept up.** Its vector search was at least as good as the other engines' at this size (Qdrant scored 0.393), with similar throughput.
+- **Built-in full-text search was the weak part.** Its ranking doesn't account for how rare a word is. Ask *"What does 1099-S refer to?"* and "refer" counts as much as the code: it found the right document for 12% of codes asked that way, against 68% for Elasticsearch.
+- **`pg_search` closed most of the gap on finance:** within 0.006 nDCG of Elasticsearch, about 87% of its peak throughput, and 67% on codes inside a question.
+- **Science was mixed.** `pg_search` tied Elasticsearch on quality (0.648 vs 0.653) but still trailed on codes inside a question (43% vs 67%). On that small table, Postgres also skipped the vector index and scanned every row: exact results, but a peak of only about 130 QPS.
+- **Hybrid still lost to vector only on finance** (0.358 vs 0.398). A better keyword engine didn't change Result 1.
+- **Freshness is where Postgres shines.** A committed row was visible to the very next search, with an insert and commit taking 9.4 ms at the median. I wrote directly to Postgres here, without the queue in Result 5, and measured the plain Postgres container only.
+
+Two settings were nearly free on finance: `ef_search` 100 instead of 200 kept almost all the quality (0.397 vs 0.398) and cut the median from 2.9 to 2.1 ms, and storing vectors at half precision (`halfvec`) cut the index from 125 to 71 MB with no measurable loss.
+
+### Filters can silently lose results
+
+Almost every enterprise search is filtered, by tenant, permission or date. I asked for the 10 nearest chunks among a random subset of the finance documents, 300 queries per filter:
+
+![Average results returned when asking for 10, by how much of the corpus the filter keeps](filters-lose-results.png)
+
+| Average results returned, asking for 10 | Filter keeps 50% | 10% | 1% |
+|---|---:|---:|---:|
+| pgvector, default settings | 10.0 | **3.9** | **0.3** |
+| pgvector, `ef_search` 200 | 10.0 | 10.0 | 1.8 |
+| pgvector, iterative scans | 10.0 | 10.0 | 10.0 |
+| pgvector, one partial index per filter value | 10.0 | 10.0 | 10.0 |
+| Qdrant and Elasticsearch | 10.0 | 10.0 | 10.0 |
+
+By default pgvector finds the nearest 40 or so chunks and filters them afterwards, so a strict filter leaves almost nothing, with no error. Qdrant and Elasticsearch filter during the search.
+
+- **Iterative scans** (pgvector 0.8 and later) keep searching until there are enough results. The 1% filter then took about 11 ms instead of 1.
+- **A partial index per filter value** was the fastest fix, at 0.5 to 2 ms, but you need one index per value, so it suits a few large tenants rather than thousands of small ones.
+- **An ordinary index on the filter column was a trap.** For the 1% filter, Postgres read just the matching rows and returned exact results. But after a prepared statement had run a few times, Postgres switched to a cached generic plan, and at the default `ef_search` that plan went back to the vector index and to 0.3 results. Setting `plan_cache_mode = force_custom_plan` kept the fix working. A quick test would never show this, because the first few queries look fine.
+
+Raw results: [POSTGRES.md](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/POSTGRES.md).
+
 ## Caveats
 
 - **Two laptops.** Most results come from an M1; I reran the timing tests on an RTX 3060 laptop (*Does a GPU change this?*). A production cluster with dedicated nodes and server GPUs will be faster again, mostly in embedding and reranking, and will scale differently under load.
 - **Two datasets.** Both are public benchmarks. Your queries, documents and vocabulary are what matter.
+- **Small-model runs.** The Postgres tests, and the fuzzy numbers quoted here, use the small embedding model only, on the M1.
 - **General-purpose models.** Two embedding families and one off-the-shelf reranker. A finance-tuned embedding model or reranker could change the finance results.
-- **Benchmark queries, not your users'.** The BEIR queries come with human relevance labels, but your users ask differently. Both sets are mostly full sentences; the exact-identifier tests were built from the corpora, not from real lookup traffic.
+- **Benchmark queries, not your users'.** The BEIR queries come with human relevance labels, but your users ask differently. Both sets are mostly full sentences; the exact-identifier tests were built from the corpora, not from real lookup traffic, the typos were artificial, and random groups of documents stood in for tenants in the filter test.
 - **Weights tuned on the test set.** The best-weight results are in-sample and slightly optimistic (see *How sure are these numbers?*).
 - **Clean text and a lean serving path.** The benchmark started from clean text with models loaded once and kept warm. Production services also parse files, call LLMs during ingestion, and sometimes reload models per request, pad every input to a fixed length or score one pair at a time. Those can cost more than anything measured here.
 
@@ -346,12 +427,12 @@ This started as a system-design question, so here's where I'd start for an inter
 
 The decisions, and the result each one leans on:
 
-- **One engine to start.** Elasticsearch can do BM25, vector search and metadata filters in one place. At the same CPU budget, one engine beat two (Result 4), and it's one less system to run, secure and keep in sync. I'd add a separate vector engine only for a measured reason: vector search latency or recall you can't get otherwise, a scale where the vector index needs its own hardware, or features the main engine lacks. If you already run Postgres, pgvector plus its built-in full-text search is the other common single-engine start, which I didn't test: deletes and permissions stay transactional and a committed row is searchable at once, while Elasticsearch has the richer keyword analysis and scales to large shared corpora more easily.
-- **Hybrid behind a switch, with tuned weights, and a separate path for exact lookups.** Run keyword and vector search in parallel and fuse by rank in the retrieval service, so the weights can change without reindexing. How much keyword search counts is decided by your labelled queries (Result 1), but queries built around a code, ID or name need keyword or exact matching to win, whatever the tuned weight says (the exact-identifier section).
+- **One engine to start.** Elasticsearch can do BM25, vector search and metadata filters in one place. At the same CPU budget, one engine beat two (Result 4), and it's one less system to run, secure and keep in sync. I'd add a separate vector engine only for a measured reason: vector search latency or recall you can't get otherwise, a scale where the vector index needs its own hardware, or features the main engine lacks. If you already run Postgres, pgvector is a real candidate (Result 6): it matched the others on vector search, deletes and permissions stay transactional, and a committed row is searchable at once. Pair it with a BM25 extension such as `pg_search`, because the built-in full-text search was clearly weaker, and check that your hosting provider offers one.
+- **Hybrid behind a switch, with tuned weights, and a separate path for exact lookups.** Run keyword and vector search in parallel and fuse by rank in the retrieval service, so the weights can change without reindexing. How much keyword search counts is decided by your labelled queries (Result 1), but queries built around a code, ID or name need keyword or exact matching to win, whatever the tuned weight says (the exact-identifier section). Keep fuzzy matching off that path, or use it only as a fallback when the exact search finds nothing.
 - **Reranking off by default.** If an evaluation shows it helps, rerank a small number of candidates, and watch its latency budget (the reranker section).
 - **Embedding is the capacity plan.** It was the slowest step in both ingestion and freshness (Results 3 and 5), so it gets its own scaling, batching and backpressure, separate from the search cluster.
 - **Freshness through refresh intervals, not blocking writes.** Let the engine's refresh make documents visible, and alert on queue lag. Making every write wait for visibility backed the queue up by a minute (Result 5).
-- **Deletes and permissions from day one.** Change capture has to carry deletions and permission changes, not just new content, and the retrieval service has to filter by permission on every query. Test that filter for recall, which this benchmark didn't: Qdrant and Elasticsearch apply filters during the vector index search, while pgvector's HNSW index filters afterwards, so a selective filter can return fewer results than asked for unless you enable its iterative scans.
+- **Deletes and permissions from day one.** Change capture has to carry deletions and permission changes, not just new content, and the retrieval service has to filter by permission on every query. Test with your most selective filter and count what comes back: at pgvector's default settings, a filter keeping 1% of documents returned 0.3 results out of 10 until I enabled iterative scans (Result 6).
 - **Reindexing as a routine.** You'll reindex every time you change the embedding model. Keep the raw files and chunking settings so you can, write the new index alongside the old one and switch over at once, so documents don't vanish while they're re-embedded. A schema with a fixed vector size (384 for bge-small, 1,024 for bge-large) needs a new column or index, not just a rerun.
 - **No fixed similarity thresholds.** A cutoff like "drop results below 0.4 cosine" only holds for one model's score distribution. Rank fusion produces rank-based scores with no absolute scale, and a new model shifts the distribution, so either change silently breaks the cutoff. Cap results by count, or recalibrate on labelled queries after every change.
 - **Evaluation as part of the system.** A set of labelled queries from your own data, including exact lookups in the proportion users type them, scored on every change to models, weights or chunking, plus latency per stage, not just per search.
@@ -366,6 +447,7 @@ That's a sketch, not a benchmark. Ingestion design deserves a post of its own: b
 4. **Treat model size as a cost decision.** It was the biggest quality lever I found, and also the biggest cost on CPU. On a GPU the large model embedded a query in 12 ms, so there the cost is the GPU, not the latency.
 5. **Rerank fewer candidates,** and check whether the reranker helps on your data at all.
 6. **Compare architectures at the same hardware budget.** I got this wrong first.
+7. **Test the settings that look harmless.** Fuzzy matching and default filter settings both lost results without raising an error.
 
 ## Reproduce it
 
@@ -373,7 +455,7 @@ Everything in this post can be rerun from the [repository](https://github.com/Ni
 
 **You need:**
 
-- Docker, with about 8 GB of memory for the containers (Elasticsearch and Qdrant get 3 GB each, Redpanda 1.5 GB)
+- Docker, with about 8 GB of memory for the main containers (Elasticsearch and Qdrant get 3 GB each, Redpanda 1.5 GB). The two Postgres containers can use up to 3 GB each on top; if memory is tight, stop them with `docker compose stop postgres paradedb` until you need them
 - [uv](https://docs.astral.sh/uv/), which installs Python 3.12 and the pinned dependencies
 - About 10 GB of disk for the datasets, models and embeddings
 - I ran it on an Apple M1 with 16 GB. PyTorch is pinned below 2.9, because newer builds crashed on the Apple GPU under macOS 14.
@@ -392,6 +474,11 @@ uv run python -m bench.fair_load --budgets 2,4 --repeats 2 --datasets scifact,fi
 uv run python -m bench.model_sweep --dataset fiqa --model bge-large-en-v1.5
 uv run python -m bench.significance --dataset fiqa --models bge-small-en-v1.5
 uv run python -m bench.exact_match --dataset fiqa --models bge-small-en-v1.5,bge-large-en-v1.5
+uv run python -m bench.fuzzy --dataset fiqa --models bge-small-en-v1.5,bge-large-en-v1.5
+
+uv run python -m bench.pg load --dataset fiqa            # Postgres; prefix with PG_ENGINE=paradedb for pg_search
+uv run python -m bench.pg_query --dataset fiqa --load    # quality, latency and load test
+uv run python -m bench.pg_filter --dataset fiqa          # filtered vector search
 ```
 
 The bigger models need downloading first; the README says how.
@@ -414,6 +501,8 @@ The bigger models need downloading first; the README says how.
 | [`results/MODELS.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/MODELS.md) | Result 2: five embedding models |
 | [`results/significance_*.json`](https://github.com/NishitHada/retrieval-latency-lab/tree/main/results) | Confidence intervals |
 | [`results/EXACT_MATCH.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/EXACT_MATCH.md) | Exact-identifier tests |
+| [`results/FUZZY.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/FUZZY.md) | Fuzzy matching on clean, mistyped and exact-code queries |
+| [`results/POSTGRES.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/POSTGRES.md) | Result 6: Postgres quality, load, filters, index settings, freshness |
 | [`results/HARDWARE.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/HARDWARE.md) | M1 vs RTX 3060 laptop, stage by stage |
 | [`results/FAIR_LOAD.md`](https://github.com/NishitHada/retrieval-latency-lab/blob/main/results/FAIR_LOAD.md) | Result 4: equal-CPU load test |
 | [`results/*.json`](https://github.com/NishitHada/retrieval-latency-lab/tree/main/results) | Every run's raw numbers and environment |
