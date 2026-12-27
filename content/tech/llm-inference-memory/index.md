@@ -1,5 +1,5 @@
 ---
-title: "LLM inference, part 1: serving is a memory problem"
+title: "Serving an LLM is a memory problem"
 date: 2026-12-21T01:00:00+05:30
 weight: 20
 draft: false
@@ -9,9 +9,9 @@ summary: "Why generating tokens is limited by GPU memory, not compute: the KV ca
 
 This is the first of three posts on how large language models are served in production. It grew out of a series of LinkedIn posts I wrote on [vLLM](https://github.com/vllm-project/vllm), the open-source inference engine behind a surprising share of real AI products. LinkedIn is too short for the details, so they live here.
 
-- **Part 1 (this post):** why serving is a memory problem.
-- **Part 2:** the economics of speed: why a faster tier costs more.
-- **Part 3:** from one server to a cluster: vLLM in production, and llm-d.
+1. **This post:** why serving is a memory problem.
+2. [What an LLM token costs, and why speed costs more](../llm-inference-economics/): the economics of speed, and whether serving AI is profitable.
+3. [From one LLM server to a cluster](../llm-inference-cluster/): vLLM in production, llm-d, and the layers above it.
 
 > **A note on dates.** Much of this post leans on two excellent 2023 talks: ["Fast LLM Serving with vLLM and PagedAttention"](https://www.youtube.com/watch?v=5ZlavKF_98U) by Woosuk Kwon and Zhuohan Li of UC Berkeley at Ray Summit 2023, and ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://www.youtube.com/watch?v=mYRqvB1_gRk) by Timothée Lacroix, CTO of Mistral AI, at an MLOps Community event. Two years is a long time in AI. The GPUs (A10, A100), the models (Llama 2 7B, Mistral 7B) and every speed and price in those talks are out of date. I use them because they explain the mechanics clearly, and the mechanics haven't changed. Read the numbers as history and the reasoning as current.
 
@@ -117,7 +117,7 @@ Once you see serving as a memory problem, the other big optimizations of that er
 
 Lacroix flagged two gaps in the open-source servers of the time: long prompts processed in one go stalled everyone else's decoding, and Python overhead was large for small models. Both have since been addressed in vLLM, with **chunked prefill** and **CUDA graphs**. GPUs now have far more memory and bandwidth, and models increasingly use mixture-of-experts designs that read only part of their weights per token.
 
-The core relationship is the same: a decode step reads the weights, more sequences per read means cheaper tokens, and memory limits how many sequences you can fit. Part 2 puts prices on that.
+The core relationship is the same: a decode step reads the weights, more sequences per read means cheaper tokens, and memory limits how many sequences you can fit. [The next post](../llm-inference-economics/) puts prices on that.
 
 ## How I checked these numbers
 
@@ -125,14 +125,14 @@ The 2023 numbers come from the slides of the two talks, not just what was said. 
 
 - The speaker said INT8 gives about 2×; his slide says about 1.5×, with 2× "hard to reach". I used the slide.
 - He said Mistral 7B was ~1.5× faster than Llama 2 7B; his chart shows ~1.3× at reading speed and ~1.45× at maximum. I used the chart.
-- His conclusion slide says Mistral 7B on an A10 served 12 queries per second, a million queries a day for $15. His own chart shows the A10 topping out around 4.6 queries per second; 12 matches his H100 curve instead. I left the $15 figure out. (Part 2 has what his charts do support.)
+- His conclusion slide says Mistral 7B on an A10 served 12 queries per second, a million queries a day for $15. His own chart shows the A10 topping out around 4.6 queries per second; 12 matches his H100 curve instead. I left the $15 figure out. ([The economics post](../llm-inference-economics/) has what his charts do support.)
 
 Values read from charts are approximate, to about one gridline.
 
 ## Caveats
 
 - **Dated hardware and models.** Every absolute number above is from 2023. Use the ratios and the reasoning, not the figures.
-- **Dense models.** The "read every weight on every step" argument is exact for dense models like Llama 2. Mixture-of-experts models read only the experts each token uses, which changes the arithmetic (Part 3).
+- **Dense models.** The "read every weight on every step" argument is exact for dense models like Llama 2. Mixture-of-experts models read only the experts each token uses, which changes the arithmetic (see [the cluster post](../llm-inference-cluster/)).
 - **Schematic charts.** The vLLM team's 13B throughput panel is a schematic, and I've drawn Lacroix's decode-step curves from his formula rather than from measurements.
 
 ## What I'd take from this
@@ -141,6 +141,10 @@ Values read from charts are approximate, to about one gridline.
 2. **Batch size is the cost lever.** Below the compute limit, more sequences per step are close to free.
 3. **Every serving trick is a memory trick.** Paging, GQA, quantization, sliding windows and prefix sharing all buy batch size.
 4. **Read the chart, not just the summary.** In two of the talks I used, the spoken numbers and the conclusion slide overstated what the data on the slides showed.
+
+## Read next
+
+[What an LLM token costs, and why speed costs more](../llm-inference-economics/) puts prices on all of this: why a faster tier costs more, and whether serving AI is profitable at today's prices.
 
 ## Credits
 

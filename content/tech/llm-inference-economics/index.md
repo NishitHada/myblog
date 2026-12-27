@@ -1,5 +1,5 @@
 ---
-title: "LLM inference, part 2: why faster AI costs more"
+title: "What an LLM token costs, and why speed costs more"
 date: 2026-12-21T01:10:00+05:30
 lastmod: 2026-12-28T12:00:00+05:30
 weight: 30
@@ -8,7 +8,7 @@ tags: ["LLM inference", "vLLM", "GPUs", "economics", "benchmarks"]
 summary: "OpenAI now charges 2× for its Fast tier and 6× for Ultrafast. Open vLLM benchmarks show why: making each user faster cuts how many tokens a GPU produces, and below a point no amount of money buys more speed from a GPU. And at today's prices, serving a model is a good business: how good depends on how many tokens each GPU-hour produces."
 ---
 
-This is part 2 of a three-part series on how LLMs are served. [Part 1](../llm-inference-memory/) explained why generating tokens is a memory problem: every decode step reads all of the model's weights, so the more sequences share that read, the cheaper each token gets. This post puts prices on that.
+This is the second of three posts on how LLMs are served. [The first](../llm-inference-memory/) explained why generating tokens is a memory problem: every decode step reads all of the model's weights, so the more sequences share that read, the cheaper each token gets. This post puts prices on that.
 
 *Updated 28 December 2026: added [a section on whether serving AI is profitable](#so-is-serving-ai-profitable), and a note on where speculative decoding is heading.*
 
@@ -51,7 +51,7 @@ Two cautions about these figures. They're per million **total** tokens, input pl
 
 ## Why: amortization
 
-[Part 1](../llm-inference-memory/) has the mechanism. A decode step has a fixed cost, reading every weight from memory, plus a cost that grows with each sequence in the batch.
+[The memory post](../llm-inference-memory/) has the mechanism. A decode step has a fixed cost, reading every weight from memory, plus a cost that grows with each sequence in the batch.
 
 - **Big batch:** the fixed cost is shared by many users. Cheap per token, but each step takes longer, so each user waits longer per token.
 - **Small batch:** each step is quicker, so each user gets tokens sooner. But fewer users share the bill.
@@ -104,8 +104,8 @@ At his figure of about **2 million output tokens an hour** for a dense 70B model
 
 The hourly cost is the solid part of that estimate. The fragile part is the number it's divided by, **tokens per GPU-hour**, and that's the part this series is about:
 
-- **Batch size.** One weight read is shared by every sequence in the batch, and batch size is capped by KV-cache memory ([part 1](../llm-inference-memory/)). Agents that send 80,000-token prompts don't get a chat model's batch size.
-- **Input tokens.** The estimate counts output only, but agents send far more tokens in than they get back. What makes them affordable is prefix caching: GPT-5.4 mini bills cached input at **$0.075** per million, a tenth of the normal **$0.75**. A provider's cache hit rate is part of its margin, which is why [part 3](../llm-inference-cluster/) spends so long on cache-aware routing.
+- **Batch size.** One weight read is shared by every sequence in the batch, and batch size is capped by KV-cache memory ([the memory post](../llm-inference-memory/)). Agents that send 80,000-token prompts don't get a chat model's batch size.
+- **Input tokens.** The estimate counts output only, but agents send far more tokens in than they get back. What makes them affordable is prefix caching: GPT-5.4 mini bills cached input at **$0.075** per million, a tenth of the normal **$0.75**. A provider's cache hit rate is part of its margin, which is why [the cluster post](../llm-inference-cluster/) spends so long on cache-aware routing.
 - **Idle hours.** Traffic has peaks and troughs, and latency targets need headroom, so no GPU runs flat out all day. Providers sell the troughs: OpenAI's Batch API costs **50%** less than its synchronous API, and DeepSeek charges **half price off-peak**.
 - **Speed.** A faster tier means smaller batches and fewer tokens per GPU, as the curve above shows.
 
@@ -133,6 +133,10 @@ What the arithmetic doesn't say is that AI labs are profitable. A margin on serv
 3. **Compare GPUs by cost per token at your speed target,** not by price per hour.
 4. **The fastest tiers need different tricks,** like speculative decoding or wafer-scale chips, because a GPU can't stream its weights any faster.
 5. **Track tokens per GPU-hour and cache hit rate like business metrics.** The hardware bill is roughly fixed; those two numbers decide the margin.
+
+## Read next
+
+[From one LLM server to a cluster](../llm-inference-cluster/) moves from one GPU to many: vLLM in production at Amazon, LinkedIn, Meta and Roblox, and how llm-d keeps each request near its KV cache. That's where the cache hit rates in this post's margin come from.
 
 ## Credits
 

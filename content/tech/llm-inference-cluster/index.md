@@ -1,5 +1,5 @@
 ---
-title: "LLM inference, part 3: from one server to a cluster"
+title: "From one LLM server to a cluster"
 date: 2026-12-21T01:20:00+05:30
 lastmod: 2026-12-28T12:00:00+05:30
 weight: 40
@@ -8,7 +8,7 @@ tags: ["LLM inference", "vLLM", "llm-d", "Kubernetes", "distributed systems"]
 summary: "What vLLM looks like in production at Amazon, LinkedIn, Meta and Roblox, why ordinary Kubernetes load balancing wastes its strengths, and how llm-d's 'well-lit paths' (cache-aware routing, prefill/decode split, KV cache tiering, wide expert parallelism) make a cluster of vLLM servers act like one, plus the layers growing around it: flow control, gateways and model routing."
 ---
 
-This is the last part of a three-part series on how LLMs are served. [Part 1](../llm-inference-memory/) showed that serving is a memory problem; [part 2](../llm-inference-economics/) showed what that does to the cost of speed. Both were about a single server. Real services run hundreds or thousands of them, and that turns inference into a distributed-systems problem.
+This is the last of three posts on how LLMs are served. [The first](../llm-inference-memory/) showed that serving is a memory problem; [the second](../llm-inference-economics/) showed what that does to the cost of speed. Both were about a single server. Real services run hundreds or thousands of them, and that turns inference into a distributed-systems problem.
 
 *Updated 28 December 2026: added what Rob Shaw, one of the llm-d maintainers, said in a June 2026 podcast about agents, flow control, [the gateway layer above the cluster](#above-the-cluster-gateways-and-model-routing) and prefill/decode hardware.*
 
@@ -142,6 +142,10 @@ The cache still matters at this level. The podcast's host, Alexa Griffith, descr
 3. **Measure before splitting prefill and decode.** It won in the middle of the range in the one benchmark I have, and lost at the low end.
 4. **Use the memory you already have.** Spilling KV cache to idle CPU RAM is cheaper than recomputing prompts.
 5. **Keep the cache in mind above the cluster too.** Gateways and model routers that ignore it throw away what the scheduler inside the cluster worked to keep.
+
+## Read next
+
+If you started here, go back to [Serving an LLM is a memory problem](../llm-inference-memory/). It explains the KV cache and batch size that every routing decision above is trying to protect. [What an LLM token costs, and why speed costs more](../llm-inference-economics/) shows what they mean for cost.
 
 ## Credits
 
