@@ -1,13 +1,16 @@
 ---
 title: "LLM inference, part 2: why faster AI costs more"
 date: 2026-12-21T01:10:00+05:30
+lastmod: 2026-12-28T12:00:00+05:30
 weight: 30
 draft: false
 tags: ["LLM inference", "vLLM", "GPUs", "economics", "benchmarks"]
-summary: "OpenAI now charges 2× for its Fast tier and 6× for Ultrafast. Open vLLM benchmarks show why: making each user faster cuts how many tokens a GPU produces, and below a point no amount of money buys more speed from a GPU."
+summary: "OpenAI now charges 2× for its Fast tier and 6× for Ultrafast. Open vLLM benchmarks show why: making each user faster cuts how many tokens a GPU produces, and below a point no amount of money buys more speed from a GPU. And at today's prices, serving a model is a good business: how good depends on how many tokens each GPU-hour produces."
 ---
 
 This is part 2 of a three-part series on how LLMs are served. [Part 1](../llm-inference-memory/) explained why generating tokens is a memory problem: every decode step reads all of the model's weights, so the more sequences share that read, the cheaper each token gets. This post puts prices on that.
+
+*Updated 28 December 2026: added [a section on whether serving AI is profitable](#so-is-serving-ai-profitable), and a note on where speculative decoding is heading.*
 
 ## TL;DR
 
@@ -16,6 +19,7 @@ This is part 2 of a three-part series on how LLMs are served. [Part 1](../llm-in
 - **The reason is batch size.** A faster user gets a bigger share of each weight read, so fewer users share the cost.
 - **There's a floor.** Even with one user, a GPU can't produce tokens faster than it can stream its weights from memory. Going faster than that takes speculative decoding or different hardware. OpenAI's Ultrafast preview runs on Cerebras chips and reaches up to 750 tokens per second.
 - **Price per hour is the wrong number.** In a 2023 test by Mistral's CTO, an H100 cost 3.3× an A10 per hour and served about 3.3× the queries, so the cost per query came out the same.
+- **Serving is profitable; tokens per GPU-hour decide how profitable.** A rough estimate puts a dense 70B model on four A100s at about **$1 per million output tokens**, against list prices of **$4.50** and up. Cache hits, idle hours and the speed tier move that number more than the hardware price does.
 
 ## Speed as a product
 
@@ -58,7 +62,7 @@ It's amortization, the same idea as fixed costs in any business. A fast tier buy
 
 You can't keep buying speed by shrinking the batch. With a single user, a decode step still has to stream every weight from the GPU's memory (HBM). That sets a hard minimum on the time per token, however much you pay. Past that point there are two ways to go faster:
 
-- **Do more per weight read.** Speculative decoding has a small, fast model guess several tokens ahead and the big model check them all in one pass. Each weight read can then produce more than one token. vLLM supports several variants.
+- **Do more per weight read.** Speculative decoding has a small, fast model guess several tokens ahead and the big model check them all in one pass. Each weight read can then produce more than one token. vLLM supports several variants. Rob Shaw, a vLLM and llm-d maintainer at Red Hat, said in June 2026 that speculative decoding is "where quantization was like a year and a half ago": used by the leading companies today, and mainstream within about a year.
 - **Change where the weights live.** Cerebras builds one chip from a whole silicon wafer, with **44 GB** of on-chip SRAM and **21 PB/s** of memory bandwidth, according to Cerebras. Weights sit next to the compute instead of in external HBM. 44 GB is less than a large model needs, so big models are spread across several wafers. OpenAI's Ultrafast preview for GPT-5.6 Sol is "powered by Cerebras" and generates up to **750 output tokens per second**.
 
 That's why the most expensive tier isn't simply a smaller batch on the same GPUs.
@@ -85,11 +89,34 @@ Lacroix summarized the tradeoff as a plane, throughput against latency, with eac
 
 The InferenceX data shows how fast the software side moves. NVIDIA reported that software updates alone cut the cost per million tokens for gpt-oss-120b on B200 at 100 tokens per second per user by **5×** in two months, from $0.11 to $0.02 (with TensorRT-LLM, NVIDIA's own engine, not vLLM). Benchmarks from a year ago understate what today's software does.
 
+## So is serving AI profitable?
+
+Everything above is about cost. In June 2026, Sean Goedecke put it next to price in ["AI inference is obviously profitable"](https://www.seangoedecke.com/ai-inference-is-obviously-profitable/). His estimate is deliberately rough, but the arithmetic holds up when I redo it:
+
+| Item | Assumption | Cost per hour |
+|---|---|---:|
+| Hardware | 4 A100s at ~$20k each, used for 5 years | ~$1.83 |
+| Power | 4 × 400 W at the 2025 US industrial average, 8.62¢/kWh | ~$0.14 |
+| Cooling | Assumed to cost as much as power | ~$0.14 |
+| **Total** | | **~$2.10** |
+
+At his figure of about **2 million output tokens an hour** for a dense 70B model on those four GPUs, that's roughly **$1 per million output tokens**. OpenAI's GPT-5.4 mini sells output at **$4.50** per million, and its stronger models cost several times more. The InferenceX costs earlier in this post, on newer GPUs, are lower still, though they count input and output tokens together, so they're a rough check rather than a like-for-like comparison.
+
+The hourly cost is the solid part of that estimate. The fragile part is the number it's divided by, **tokens per GPU-hour**, and that's the part this series is about:
+
+- **Batch size.** One weight read is shared by every sequence in the batch, and batch size is capped by KV-cache memory ([part 1](../llm-inference-memory/)). Agents that send 80,000-token prompts don't get a chat model's batch size.
+- **Input tokens.** The estimate counts output only, but agents send far more tokens in than they get back. What makes them affordable is prefix caching: GPT-5.4 mini bills cached input at **$0.075** per million, a tenth of the normal **$0.75**. A provider's cache hit rate is part of its margin, which is why [part 3](../llm-inference-cluster/) spends so long on cache-aware routing.
+- **Idle hours.** Traffic has peaks and troughs, and latency targets need headroom, so no GPU runs flat out all day. Providers sell the troughs: OpenAI's Batch API costs **50%** less than its synchronous API, and DeepSeek charges **half price off-peak**.
+- **Speed.** A faster tier means smaller batches and fewer tokens per GPU, as the curve above shows.
+
+What the arithmetic doesn't say is that AI labs are profitable. A margin on serving still has to pay for training, and Goedecke says as much. The best-known margin figure, DeepSeek's **545%** cost-profit ratio from February 2025, was explicitly theoretical: [DeepSeek's own write-up](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md) priced every token at R1 rates and said actual revenue is substantially lower, because V3 is cheaper, web and app use is free, and off-peak discounts apply.
+
 ## How I checked these numbers
 
 - The InferenceX figures are from its per-model pages for Llama 3.3 70B on H200 and B200, runs dated 29 October 2025. I recomputed each cost from the throughput and the stated hourly price.
 - The A10/H100 figures are read by eye from Lacroix's chart, to about ±0.3 queries per second. The cost per million queries is my arithmetic.
-- OpenAI's prices are from its pricing page and service-tier docs as of December 2026.
+- OpenAI's prices are from its pricing page and service-tier docs as of December 2026. GPT-5.4 mini's prices and the Batch API discount are from OpenAI's model, pricing and Batch pages, checked on 28 December 2026.
+- In the profitability section, I redid Goedecke's arithmetic: 4 × 0.4 kW × 8.62¢ ≈ 14¢ an hour for power, and $80,000 over 5 years ≈ $1.83 an hour. I couldn't trace his 2 million tokens an hour to a benchmark; it looks conservative next to the InferenceX H100 and H200 figures. DeepSeek's off-peak pricing and its 545% figure are from DeepSeek's own pages, checked on 28 December 2026.
 
 ## Caveats
 
@@ -97,6 +124,7 @@ The InferenceX data shows how fast the software side moves. NVIDIA reported that
 - **Total tokens vs output tokens.** InferenceX prices count input and output together. OpenAI prices output tokens separately and higher.
 - **One workload.** 8k-token prompts and 1k-token answers. Shorter prompts or longer answers shift the numbers.
 - **Dated.** The Lacroix figures are from 2023; the InferenceX runs from October 2025. Newer engine versions are faster.
+- **The profitability estimate is rough.** It leaves out host servers, networking, data-center space and staff, assumes full utilization and a 5-year GPU life (both debatable), and uses a dense 70B model as a stand-in for frontier models whose sizes aren't public.
 
 ## What I'd take from this
 
@@ -104,6 +132,7 @@ The InferenceX data shows how fast the software side moves. NVIDIA reported that
 2. **Human reading speed is a useful floor** for chat. Faster than people can read pays off in agents and code generation, where a program, not a person, is waiting on the output.
 3. **Compare GPUs by cost per token at your speed target,** not by price per hour.
 4. **The fastest tiers need different tricks,** like speculative decoding or wafer-scale chips, because a GPU can't stream its weights any faster.
+5. **Track tokens per GPU-hour and cache hit rate like business metrics.** The hardware bill is roughly fixed; those two numbers decide the margin.
 
 ## Credits
 
@@ -114,3 +143,8 @@ The data in this post comes from these sources; the charts are mine, redrawn fro
 - **Cerebras**: [WSE-3 specifications](https://cerebras.net/chip/).
 - **NVIDIA**: [Blackwell leads on new SemiAnalysis InferenceMAX benchmarks](https://developer.nvidia.com/blog/nvidia-blackwell-leads-on-new-semianalysis-inferencemax-benchmarks). Source of the 5× software improvement figure.
 - **Timothée Lacroix** (Mistral AI), ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://www.youtube.com/watch?v=mYRqvB1_gRk), MLOps Community, October 2023 ([event page](https://home.mlops.community/home/videos/exploring-the-latencythroughput-and-cost-space-for-llm-inference)). Source of the A10 vs H100 test and the throughput–latency plane.
+- **Sean Goedecke**, ["AI inference is obviously profitable"](https://www.seangoedecke.com/ai-inference-is-obviously-profitable/), June 2026. Source of the A100 cost estimate.
+- **OpenAI**: [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini), [API pricing](https://developers.openai.com/api/docs/pricing) and [Batch API](https://developers.openai.com/api/docs/guides/batch). Source of the cached-input price and the 50% batch discount.
+- **DeepSeek**: [API pricing](https://api-docs.deepseek.com/quick_start/pricing) (off-peak rates) and the [V3/R1 inference system overview](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md) (the 545% figure).
+- **U.S. Energy Information Administration**: [Electricity prices](https://www.eia.gov/energy_in_brief/electricity/prices-and-factors-affecting-prices.php). Source of the 2025 industrial average.
+- **Rob Shaw** (Red Hat) with Alexa Griffith, ["How vLLM and llm-d Changed AI Inference"](https://brapodd.se/podd/alexas-input-ai/avsnitt/how-vllm-and-llm-d-changed-ai-inference-with-rob-shaw), Alexa's Input, June 2026. Source of the speculative-decoding outlook.

@@ -1,13 +1,16 @@
 ---
 title: "LLM inference, part 3: from one server to a cluster"
 date: 2026-12-21T01:20:00+05:30
+lastmod: 2026-12-28T12:00:00+05:30
 weight: 40
 draft: false
 tags: ["LLM inference", "vLLM", "llm-d", "Kubernetes", "distributed systems"]
-summary: "What vLLM looks like in production at Amazon, LinkedIn, Meta and Roblox, why ordinary Kubernetes load balancing wastes its strengths, and how llm-d's 'well-lit paths' (cache-aware routing, prefill/decode split, KV cache tiering, wide expert parallelism) make a cluster of vLLM servers act like one."
+summary: "What vLLM looks like in production at Amazon, LinkedIn, Meta and Roblox, why ordinary Kubernetes load balancing wastes its strengths, and how llm-d's 'well-lit paths' (cache-aware routing, prefill/decode split, KV cache tiering, wide expert parallelism) make a cluster of vLLM servers act like one, plus the layers growing around it: flow control, gateways and model routing."
 ---
 
 This is the last part of a three-part series on how LLMs are served. [Part 1](../llm-inference-memory/) showed that serving is a memory problem; [part 2](../llm-inference-economics/) showed what that does to the cost of speed. Both were about a single server. Real services run hundreds or thousands of them, and that turns inference into a distributed-systems problem.
+
+*Updated 28 December 2026: added what Rob Shaw, one of the llm-d maintainers, said in a June 2026 podcast about agents, flow control, [the gateway layer above the cluster](#above-the-cluster-gateways-and-model-routing) and prefill/decode hardware.*
 
 ## TL;DR
 
@@ -15,6 +18,7 @@ This is the last part of a three-part series on how LLMs are served. [Part 1](..
 - **Ordinary load balancing assumes requests are fast, uniform and cheap.** LLM requests are none of those: a slide in Red Hat's llm-d talk puts them at **6–9 orders of magnitude** more expensive per request than typical web requests.
 - **llm-d** is a Kubernetes-native layer that routes requests to the vLLM pod most likely to already hold their context, and packages the patterns big AI labs use into "well-lit paths": four in the talk this post draws on, ten in the current docs.
 - **Splitting prefill and decode is a tradeoff, not a free win.** On gpt-oss-20b, it gave ~20% lower latency and ~25% more throughput per GPU in the middle of the range, but lost at the lowest per-user speeds.
+- **Agents make cache-aware routing urgent.** Shaw puts the average agentic prompt at about **80,000 tokens**, with over **90%** reusable from cache in theory. Above llm-d, companies are adding gateways that route across clusters and between models; inside it, flow control queues requests by priority.
 
 ## vLLM in production
 
@@ -66,6 +70,10 @@ The llm-d team calls its patterns **well-lit paths**: the techniques large labs 
 
 The slides promise a "dramatic" increase in prefix-cache hit rate but give no number. For a measured figure, Meta's sticky routing above reached 40–50%.
 
+Agents show why this matters. Each tool call in an agent's loop is a new request that resends the whole conversation. In a June 2026 podcast, Rob Shaw (the same Robert Shaw) put the average agentic prompt at about **80,000 tokens**, with over **90%** of each prompt reusable from cache in theory. Spread those requests round-robin over a hundred pods and nearly every one recomputes a prompt that another pod already holds.
+
+- **Flow control.** When every pod is saturated, better routing can't help. llm-d's flow control holds requests at the scheduler instead of piling them onto busy pods, and releases them by priority: premium traffic first, best effort last. That lets several teams share one pool of GPUs instead of each running its own endpoint. Shaw described evicting low-priority requests that are already running as the next step.
+
 ### 2. Prefill/decode disaggregation
 
 Prefill is limited by compute and decode by memory bandwidth, so llm-d can run them on separate, differently tuned pods: for example, more tensor parallelism for decode and less for prefill. A request then flows like this:
@@ -84,6 +92,8 @@ The slide's headline is "**~20% latency improvement in key concurrency ranges**"
 
 (The speaker said "20 to 40%" aloud. I've used the slide's numbers.)
 
+The split is now reaching the hardware. Because prefill wants compute and decode wants memory bandwidth, vendors are pairing different chips. AWS announced in March 2026 that it would run prefill on Trainium and decode on Cerebras CS-3 systems. NVIDIA goes a step further: in its Vera Rubin racks, the GPUs keep prefill and decode's attention, while Groq LPUs, built on on-chip SRAM, take decode's feed-forward layers.
+
 ### 3. KV cache management
 
 By default, vLLM keeps KV caches in GPU memory and throws the least recently used ones away when it runs out. The next request that needed them has to recompute its prompt. But GPU servers usually have far more **CPU RAM** than vLLM uses. So vLLM can spill evicted KV blocks to CPU RAM instead, and load them back when needed, which is much cheaper than recomputing. llm-d adds a cluster-wide index of what lives where, and optionally a shared remote storage tier. The speaker expects the CPU-RAM tier to be on in nearly every deployment; remote storage is for more specialized cases.
@@ -101,17 +111,29 @@ llm-d deploys these multi-node vLLM instances with Kubernetes' LeaderWorkerSet.
 
 Not every deployment needs every path. Wide expert parallelism is for DeepSeek-class models across many nodes. Prefill/decode splitting adds complexity in exchange for performance on prefill-heavy workloads. But smart routing and KV-cache management help, in the speaker's words, "even for serving a 0.5 billion parameter model".
 
+Shaw's rule of thumb in the podcast is simpler still: once you run more than one replica, start with prefix- and load-aware routing (the docs call it the "optimized baseline"), and keep prefill/decode splitting and wide expert parallelism for your largest workloads.
+
+## Above the cluster: gateways and model routing
+
+llm-d works inside one Kubernetes cluster. Large companies run models in several data centers and clouds, so another layer is forming in front of it: a gateway that handles authentication, token accounting, rate limits and failover across clusters.
+
+The feature Shaw says comes up in nearly every customer meeting is **semantic routing**: sending easy queries to a small, cheap model and hard ones to a frontier model. It moves the choice of model from each application team to the infrastructure team, much as load balancing once moved the choice of server.
+
+The cache still matters at this level. The podcast's host, Alexa Griffith, described running a model in two Google Cloud clusters with no sticky sessions: requests didn't go back to the cluster that held their cache, and her team found the cache was never being used. Whatever routes across clusters has to be as cache-aware as the scheduler inside one.
+
 ## How I checked these numbers
 
 - The production figures are from the companies' own engineering posts, except LinkedIn's, which I could only read through a summary of its blog. Check those against [LinkedIn's post](https://www.linkedin.com/blog/engineering/ai/how-we-leveraged-vllm-to-power-our-genai-applications) before relying on them.
 - The llm-d figures are from the talk's slides, not just the audio. The prefill/decode chart in this post is redrawn from points read by eye off the slide, so treat the values as approximate.
 - The 2,200 tokens/s per H200 figure is a community benchmark, not production traffic.
+- The podcast figures (80,000 tokens, 90%+) are Shaw's spoken estimates, not measurements. I took them from a machine-generated transcript (about 25:19 to 25:24 in the episode). The AWS and NVIDIA hardware plans are from AWS's press release and ServeTheHome's GTC 2026 report.
 
 ## Caveats
 
 - **Vendor talks.** The llm-d talk is by a Red Hat engineer about a project Red Hat co-founded. Its benchmark is one model, one workload and one layout.
 - **Unpublished scale.** No company publishes its peak requests per second or largest vLLM cluster. The table above is what they chose to share.
 - **A moving target.** vLLM changes quickly and llm-d is young. Specific features and numbers will change.
+- **The podcast is not independent either.** Shaw works on llm-d, and the host says she now works with him. Their points match the talk, but treat them as the maintainers' view.
 
 ## What I'd take from this
 
@@ -119,6 +141,7 @@ Not every deployment needs every path. Wide expert parallelism is for DeepSeek-c
 2. **Route on cache and load, not round-robin.** It's the path the llm-d team recommends for every deployment, small models included.
 3. **Measure before splitting prefill and decode.** It won in the middle of the range in the one benchmark I have, and lost at the low end.
 4. **Use the memory you already have.** Spilling KV cache to idle CPU RAM is cheaper than recomputing prompts.
+5. **Keep the cache in mind above the cluster too.** Gateways and model routers that ignore it throw away what the scheduler inside the cluster worked to keep.
 
 ## Credits
 
@@ -126,6 +149,8 @@ The architectures, benchmarks and production figures in this post are other team
 
 - **Robert Shaw** (Red Hat AI), ["Distributed inference with llm-d's well-lit paths"](https://www.youtube.com/watch?v=_xAXb70d4-0) (talk and slides). Source of the llm-d architecture, the four well-lit paths covered here, the 6–9 orders-of-magnitude comparison and the gpt-oss-20b prefill/decode benchmark.
 - **The llm-d project and community**: the [llm-d documentation](https://llm-d.ai/docs), source of the current list of well-lit paths. Also [What is llm-d?](https://redhat.com/en/topics/ai/what-is-llm-d) and [What is distributed inference?](https://www.redhat.com/en/topics/ai/what-is-distributed-inference) (Red Hat), and [Kubernetes as AI infrastructure: Google Cloud, llm-d, and the CNCF](https://cloud.google.com/blog/products/containers-kubernetes/llm-d-officially-a-cncf-sandbox-project) (Google Cloud).
+- **Rob Shaw** (Red Hat) with host **Alexa Griffith**, ["How vLLM and llm-d Changed AI Inference"](https://brapodd.se/podd/alexas-input-ai/avsnitt/how-vllm-and-llm-d-changed-ai-inference-with-rob-shaw), Alexa's Input, June 2026 ([YouTube channel](https://www.youtube.com/@alexa_griffith)). Source of the agent prompt figures, flow control, the rule of thumb, the gateway layer and semantic routing.
+- **AWS**: [AWS and Cerebras collaboration](https://press.aboutamazon.com/aws/2026/3/aws-and-cerebras-collaboration-aims-to-set-a-new-standard-for-ai-inference-speed-and-performance-in-the-cloud), 13 March 2026. **ServeTheHome**: [NVIDIA Groq LPUs join the Vera Rubin platform](https://www.servethehome.com/decoding-the-future-of-inference-at-nvidia-groq-lpus-join-vera-rubin-platform-for-low-latency-inference/), 17 March 2026.
 - **DeepSeek**, whose published profile is the dual-batch-overlap diagram shown in the llm-d talk.
 - **Amazon**: [How Amazon scaled Rufus by building multi-node inference using AWS Trainium chips and vLLM](https://aws.amazon.com/blogs/machine-learning/how-amazon-scaled-rufus-by-building-multi-node-inference-using-aws-trainium-chips-and-vllm) (AWS Machine Learning blog).
 - **LinkedIn Engineering**: [How we leveraged vLLM to power our GenAI applications](https://www.linkedin.com/blog/engineering/ai/how-we-leveraged-vllm-to-power-our-genai-applications).
