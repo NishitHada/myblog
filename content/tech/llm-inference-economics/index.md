@@ -1,7 +1,7 @@
 ---
 title: "What an LLM token costs, and why speed costs more"
 date: 2026-12-21T01:10:00+05:30
-lastmod: 2026-12-28T12:00:00+05:30
+lastmod: 2026-12-29T12:00:00+05:30
 weight: 30
 draft: false
 tags: ["LLM inference", "vLLM", "GPUs", "economics", "benchmarks"]
@@ -10,13 +10,14 @@ summary: "OpenAI now charges 2× for its Fast tier and 6× for Ultrafast. Open v
 
 This is the second of three posts on how LLMs are served. [The first](../llm-inference-memory/) explained why generating tokens is a memory problem: every decode step reads all of the model's weights, so the more sequences share that read, the cheaper each token gets. This post puts prices on that.
 
-*Updated 28 December 2026: added [a section on whether serving AI is profitable](#so-is-serving-ai-profitable), and a note on where speculative decoding is heading.*
+*Updated 28 December 2026: added [a section on whether serving AI is profitable](#so-is-serving-ai-profitable), and a note on where speculative decoding is heading. Updated 29 December 2026: added [why big batches still hit a memory wall](#the-catch-only-the-weights-are-shared) and [why output tokens cost more than input](#why-output-tokens-cost-more-than-input).*
 
 ## TL;DR
 
 - **Speed is now a product tier.** For GPT-6 Astra, OpenAI charges **$50** per million output tokens on Standard, **$100** on Fast and **$300** on Ultrafast, which it says is up to **6×** faster in the API.
 - **Open benchmarks show the same curve.** Serving Llama 3.3 70B with vLLM on an H200, raising each user's speed from 30 to 100 tokens per second cut the GPU's total output from **2,581 to 798 tokens per second**, so each token cost **3.2×** more. On a B200 it was **3.6×**.
-- **The reason is batch size.** A faster user gets a bigger share of each weight read, so fewer users share the cost.
+- **The reason is batch size.** A faster user gets a bigger share of each weight read, so fewer users share the cost. Only the weights are shared, though: each user's KV cache is read separately, so even large batches stay limited by memory bandwidth.
+- **Output tokens cost more than input for the same reason.** A prompt is read in one parallel pass; every output token needs its own pass through memory. GPT-5.4 mini charges **6×** more for output than input.
 - **There's a floor.** Even with one user, a GPU can't produce tokens faster than it can stream its weights from memory. Going faster than that takes speculative decoding or different hardware. OpenAI's Ultrafast preview runs on Cerebras chips and reaches up to 750 tokens per second.
 - **Price per hour is the wrong number.** In a 2023 test by Mistral's CTO, an H100 cost 3.3× an A10 per hour and served about 3.3× the queries, so the cost per query came out the same.
 - **Serving is profitable; tokens per GPU-hour decide how profitable.** A rough estimate puts a dense 70B model on four A100s at about **$1 per million output tokens**, against list prices of **$4.50** and up. Cache hits, idle hours and the speed tier move that number more than the hardware price does.
@@ -57,6 +58,20 @@ Two cautions about these figures. They're per million **total** tokens, input pl
 - **Small batch:** each step is quicker, so each user gets tokens sooner. But fewer users share the bill.
 
 It's amortization, the same idea as fixed costs in any business. A fast tier buys a bigger share of the GPU.
+
+### The catch: only the weights are shared
+
+Amortization covers the weights, not the KV cache. Each sequence has its own cache, and every decode step reads all of it. As the batch grows, those reads grow with it, so a big batch doesn't turn decode into a compute problem; it stays a memory-bandwidth problem. Researchers at the Barcelona Supercomputing Center and IBM profiled this at the GPU level in ["Mind the Memory Gap"](https://arxiv.org/abs/2503.08311) (IEEE CLOUD 2025): past a certain batch size, throughput plateaus, especially for smaller models, with DRAM bandwidth saturated and most of the GPU's compute unused. The usual explanation, that large batches become compute-bound, didn't hold in their measurements.
+
+Long contexts make this worse, because each sequence's cache is bigger. It's one more reason the agents in [the cluster post](../llm-inference-cluster/), with prompts in the tens of thousands of tokens, can't simply be batched cheaply.
+
+## Why output tokens cost more than input
+
+Price pages split tokens into input and output, and output costs more. GPT-5.4 mini charges **$0.75** per million input tokens and **$4.50** per million output tokens: **6×**. The gap follows the two phases from [the memory post](../llm-inference-memory/). Prefill reads the whole prompt in one parallel pass, which keeps the GPU's compute busy. Decode makes one pass per output token, and each pass streams the weights and the KV cache from memory.
+
+For a single request, the gap is much wider than 6×. Abi Aryan [measured](https://modelcraft.substack.com/p/the-biggest-mistake-ai-engineers) TinyLlama on an NVIDIA T4: reading a 1,205-token prompt took about 530 ms, roughly 0.44 ms per token, while each output token took 110–170 ms. Her setup looks unoptimized (a T4's memory bandwidth allows far faster decoding of a 1.1B model), so take the direction, not the ratio. What narrows the gap on a busy server is batching: each decode step's weight read is shared by many users. That's how output can be priced at a few times input rather than hundreds of times.
+
+The same split tells you where latency comes from. A short prompt with a long answer spends nearly all its time in decode; a long prompt with a short answer, as in RAG, spends a growing share in prefill before the first token appears.
 
 ## The floor: batch size 1
 
@@ -104,7 +119,7 @@ At his figure of about **2 million output tokens an hour** for a dense 70B model
 
 The hourly cost is the solid part of that estimate. The fragile part is the number it's divided by, **tokens per GPU-hour**, and that's the part this series is about:
 
-- **Batch size.** One weight read is shared by every sequence in the batch, and batch size is capped by KV-cache memory ([the memory post](../llm-inference-memory/)). Agents that send 80,000-token prompts don't get a chat model's batch size.
+- **Batch size.** One weight read is shared by every sequence in the batch (each sequence's KV cache is not), and batch size is capped by KV-cache memory ([the memory post](../llm-inference-memory/)). Agents that send 80,000-token prompts don't get a chat model's batch size.
 - **Input tokens.** The estimate counts output only, but agents send far more tokens in than they get back. What makes them affordable is prefix caching: GPT-5.4 mini bills cached input at **$0.075** per million, a tenth of the normal **$0.75**. A provider's cache hit rate is part of its margin, which is why [the cluster post](../llm-inference-cluster/) spends so long on cache-aware routing.
 - **Idle hours.** Traffic has peaks and troughs, and latency targets need headroom, so no GPU runs flat out all day. Providers sell the troughs: OpenAI's Batch API costs **50%** less than its synchronous API, and DeepSeek charges **half price off-peak**.
 - **Speed.** A faster tier means smaller batches and fewer tokens per GPU, as the curve above shows.
@@ -117,6 +132,8 @@ What the arithmetic doesn't say is that AI labs are profitable. A margin on serv
 - The A10/H100 figures are read by eye from Lacroix's chart, to about ±0.3 queries per second. The cost per million queries is my arithmetic.
 - OpenAI's prices are from its pricing page and service-tier docs as of December 2026. GPT-5.4 mini's prices and the Batch API discount are from OpenAI's model, pricing and Batch pages, checked on 28 December 2026.
 - In the profitability section, I redid Goedecke's arithmetic: 4 × 0.4 kW × 8.62¢ ≈ 14¢ an hour for power, and $80,000 over 5 years ≈ $1.83 an hour. I couldn't trace his 2 million tokens an hour to a benchmark; it looks conservative next to the InferenceX H100 and H200 figures. DeepSeek's off-peak pricing and its 545% figure are from DeepSeek's own pages, checked on 28 December 2026.
+
+- The "Mind the Memory Gap" findings are from the paper's abstract and results on arXiv, opened on 29 December 2026. Aryan's TinyLlama figures are from her July 2026 write-up of a talk; I didn't rerun them, and I checked her decode rate against the T4's 320 GB/s bandwidth: a 1.1B model in FP16 is about 2.2 GB, which allows roughly 7 ms per token.
 
 ## Caveats
 
@@ -151,4 +168,6 @@ The data in this post comes from these sources; the charts are mine, redrawn fro
 - **OpenAI**: [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini), [API pricing](https://developers.openai.com/api/docs/pricing) and [Batch API](https://developers.openai.com/api/docs/guides/batch). Source of the cached-input price and the 50% batch discount.
 - **DeepSeek**: [API pricing](https://api-docs.deepseek.com/quick_start/pricing) (off-peak rates) and the [V3/R1 inference system overview](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md) (the 545% figure).
 - **U.S. Energy Information Administration**: [Electricity prices](https://www.eia.gov/energy_in_brief/electricity/prices-and-factors-affecting-prices.php). Source of the 2025 industrial average.
+- **Pol G. Recasens, Ferran Agullo and colleagues** (Barcelona Supercomputing Center and IBM), ["Mind the Memory Gap: Unveiling GPU Bottlenecks in Large-Batch LLM Inference"](https://arxiv.org/abs/2503.08311), IEEE CLOUD 2025. Source of the large-batch memory-bound finding.
+- **Abi Aryan**, ["The Biggest Mistake AI Engineers Make About Inference"](https://modelcraft.substack.com/p/the-biggest-mistake-ai-engineers), GPU Engineering (Model Craft), July 2026. Source of the TinyLlama prefill and decode timings.
 - **Rob Shaw** (Red Hat) with Alexa Griffith, ["How vLLM and llm-d Changed AI Inference"](https://www.youtube.com/watch?v=p6R_EeLheA4), Alexa's Input, 1 June 2026. Source of the speculative-decoding outlook.
