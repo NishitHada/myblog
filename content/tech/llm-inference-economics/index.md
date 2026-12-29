@@ -1,7 +1,7 @@
 ---
 title: "What an LLM token costs, and why speed costs more"
 date: 2026-12-21T01:10:00+05:30
-lastmod: 2026-12-29T12:00:00+05:30
+lastmod: 2026-12-30T12:00:00+05:30
 weight: 30
 draft: false
 tags: ["LLM inference", "vLLM", "GPUs", "economics", "benchmarks"]
@@ -10,7 +10,7 @@ summary: "OpenAI now charges 2× for its Fast tier and 6× for Ultrafast. Open v
 
 This is the second of three posts on how LLMs are served. [The first](../llm-inference-memory/) explained why generating tokens is a memory problem: every decode step reads all of the model's weights, so the more sequences share that read, the cheaper each token gets. This post puts prices on that.
 
-*Updated 28 December 2026: added [a section on whether serving AI is profitable](#so-is-serving-ai-profitable), and a note on where speculative decoding is heading. Updated 29 December 2026: added [why big batches still hit a memory wall](#the-catch-only-the-weights-are-shared) and [why output tokens cost more than input](#why-output-tokens-cost-more-than-input), plus how to read a GPU spec sheet for your workload, and what OpenRouter's State of AI 2026 report shows about caching and prices.*
+*Updated 28 December 2026: added [a section on whether serving AI is profitable](#so-is-serving-ai-profitable), and a note on where speculative decoding is heading. Updated 29 December 2026: added [why big batches still hit a memory wall](#the-catch-only-the-weights-are-shared) and [why output tokens cost more than input](#why-output-tokens-cost-more-than-input), plus how to read a GPU spec sheet for your workload, and what OpenRouter's State of AI 2026 report shows about caching and prices. Updated 30 December 2026: added Abi Aryan's [same-hour-of-rent comparison](#why-amortization) and her four workload shapes.*
 
 ## TL;DR
 
@@ -60,6 +60,8 @@ Two cautions about these figures. They're per million **total** tokens, input pl
 
 It's amortization, the same idea as fixed costs in any business. A fast tier buys a bigger share of the GPU.
 
+Abi Aryan's August 2026 lecture ["AI Inferencing and System Design Patterns"](https://www.youtube.com/watch?v=gOsDddG67yc) shows the upper bound on that sharing. She takes one hour of an 8×H100 node, about $20, and divides it by how many users were in the batch when your request arrived. At batch 1 the node produced 57 tokens a second, or **$97.22** per million output tokens; at batch 256, 14,680 tokens a second, or **$0.38**. Same model, same hardware, same hour: a 256× difference from occupancy alone. Her numbers assume each user's speed holds as the batch grows, so they're the ideal case. The measured InferenceX data above, which includes the slowdown, shows a 3.2× spread over the speeds people actually buy. Either way, your cheapest hour and your most expensive hour run on the same infrastructure.
+
 ### The catch: only the weights are shared
 
 Amortization covers the weights, not the KV cache. Each sequence has its own cache, and every decode step reads all of it. As the batch grows, those reads grow with it, so a big batch doesn't turn decode into a compute problem; it stays a memory-bandwidth problem. Researchers at the Barcelona Supercomputing Center and IBM profiled this at the GPU level in ["Mind the Memory Gap"](https://arxiv.org/abs/2503.08311) (IEEE CLOUD 2025): past a certain batch size, throughput plateaus, especially for smaller models, with DRAM bandwidth saturated and most of the GPU's compute unused. The usual explanation, that large batches become compute-bound, didn't hold in their measurements.
@@ -97,6 +99,8 @@ The second lever is which GPU you buy. Timothée Lacroix's 2023 talk, ["Explorin
 The H100 cost 3.3× as much per hour and did 3.3× the work. The cost per query was a wash, and the H100 had far more headroom for latency and load. His advice still applies: benchmark the cheapest option first, step up only if it misses your target, and compare cost per query, not per hour. A 20-minute benchmark costs very little.
 
 The shape of your workload also tells you which line of the spec sheet matters. Prompt-heavy work, like RAG with ten pages of context and a one-paragraph answer, spends most of its time in prefill, which is limited by compute, so look at FLOPS. Answer-heavy work, like chat that streams paragraphs from a short prompt, spends its time in decode, so look at memory bandwidth. Abi Aryan's [class Q&A](https://modelcraft.substack.com/p/student-questions-from-my-classroom) makes this point well.
+
+Aryan's lecture sorts workloads into four shapes, each bounded by something different. High-concurrency chat (short prompts, short answers) is bounded by decode bandwidth and wants the biggest batch it can hold. Long-context RAG (4k–100k-token prompts) is bounded by prefill compute and time to first token. Agentic multi-turn work (10k–100k tokens of shared prefix, many turns) is bounded by prefix-cache hit rate, because it re-sends the same 20k tokens every turn. Batch and offline jobs are bounded by tokens per dollar and nothing else. Her point: nobody runs just one, and a shared cluster usually serves three that want opposite things from every part of the stack.
 
 These are 2023 numbers on 2023 GPUs. In the InferenceX data above, a B200 produced **2.9–3.5×** the tokens of an H200 at the same per-user speed, for about 1.4× the hourly price. Newer hardware usually wins on cost per token, not just speed.
 
@@ -143,6 +147,8 @@ What the arithmetic doesn't say is that AI labs are profitable. A margin on serv
 - The "Mind the Memory Gap" findings are from the paper's abstract and results on arXiv, opened on 29 December 2026. DeepMind's attention argument is from the inference chapter of "How to Scale Your Model", opened on 29 December 2026. The H100 SXM's 3.35 TB/s is from NVIDIA's H100 page; 3.35 TB/s ÷ ~70 GB ≈ 48 is my arithmetic. Aryan's TinyLlama figures are from her July 2026 write-up of a talk; I didn't rerun them, and I checked her decode rate against the T4's 320 GB/s bandwidth: a 1.1B model in FP16 is about 2.2 GB, which allows roughly 7 ms per token.
 - The OpenRouter figures are from its State of AI 2026 report, read in full on 29 December 2026. The 3.5× output-to-uncached-input ratio is my arithmetic (28 ÷ 8).
 
+- Aryan's same-hour figures are from her lecture slide. They're internally consistent: 57 tokens/s × $97.22 per million and 14,680 tokens/s × $0.38 per million both come to about $20 an hour for the node, and 14,680 ÷ 57 ≈ 256, which is why I call them the ideal case.
+
 ## Caveats
 
 - **Open models, not OpenAI's stack.** OpenAI doesn't say how it serves its models. The InferenceX curves show the same tradeoff on a 70B open model; they don't reveal OpenAI's costs or margins.
@@ -167,6 +173,7 @@ What the arithmetic doesn't say is that AI labs are profitable. A margin on serv
 
 The data in this post comes from these sources; the charts are mine, redrawn from their numbers.
 
+- **Abi Aryan**, ["AI Inferencing and System Design Patterns: Key Lessons and Takeaways"](https://www.youtube.com/watch?v=gOsDddG67yc), public lecture, 28 August 2026. Source of the same-hour-of-rent comparison and the four workload shapes.
 - **SemiAnalysis InferenceX** (formerly InferenceMAX): [Llama 3.3 70B on H200](https://inferencex.semianalysis.com/run/llama-3-3-70b-on-h200) and [on B200](https://inferencex.semianalysis.com/run/llama-3-3-70b-on-b200). Source of every throughput and cost-per-token figure for H200 and B200.
 - **OpenAI**: [Fast mode](https://openai.com/api-fast-mode/), [Ultrafast mode guide](https://developers.openai.com/api/docs/guides/ultrafast-mode) and [Previewing Ultrafast](https://openai.com/index/previewing-ultrafast/). Source of the tier prices and speed claims.
 - **Cerebras**: [WSE-3 specifications](https://cerebras.net/chip/).
