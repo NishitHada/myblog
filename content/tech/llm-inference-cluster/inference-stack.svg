@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 870" width="1200" height="870" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Everything between your user and a token: the LLM inference stack</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/></marker>
+    <style>
+      .t{font-size:17px;font-weight:700;fill:#1d1d1d;text-anchor:middle}
+      .s{font-size:13px;fill:#333;text-anchor:middle}
+      .x{font-size:11.5px;fill:#8a5a00;text-anchor:middle}
+      .l{font-size:12.5px;fill:#444}
+      .n{font-size:12px;font-weight:700;fill:#fff;text-anchor:middle}
+      .grp{font-size:13.5px;font-weight:700;fill:#555}
+    </style>
+  </defs>
+  <rect width="1200" height="870" fill="#fff"/>
+
+  <!-- application -->
+  <rect x="450" y="18" width="300" height="56" rx="8" fill="#fff" stroke="#333" stroke-width="2"/>
+  <text x="600" y="42" class="t">Your application</text>
+  <text x="600" y="62" class="s">chat / completion request</text>
+
+  <!-- gateway -->
+  <line x1="600" y1="74" x2="600" y2="112" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="618" cy="93" r="9" fill="#333"/><text x="618" y="97" class="n">1</text>
+  <text x="634" y="97" class="l">request</text>
+  <rect x="330" y="114" width="540" height="74" rx="8" fill="#e3ecfb" stroke="#5b7fc7" stroke-width="2"/>
+  <text x="600" y="140" class="t">API / model gateway</text>
+  <text x="600" y="160" class="s">LiteLLM · OpenRouter · Portkey · Kong / Envoy AI Gateway</text>
+  <text x="600" y="178" class="x">Also: Higress · Gloo AI Gateway · Cloudflare AI Gateway</text>
+
+  <!-- external APIs -->
+  <rect x="915" y="114" width="265" height="74" rx="8" fill="#fff" stroke="#888" stroke-width="2" stroke-dasharray="8 5"/>
+  <text x="1047" y="140" class="t">External model APIs</text>
+  <text x="1047" y="160" class="s">OpenAI · Anthropic · hosted providers</text>
+  <text x="1047" y="178" class="x">Also: Together · Fireworks · Groq</text>
+  <line x1="870" y1="151" x2="912" y2="151" stroke="#5b7fc7" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+
+  <!-- cluster -->
+  <rect x="14" y="222" width="1172" height="560" rx="10" fill="none" stroke="#999" stroke-width="2" stroke-dasharray="10 6"/>
+  <text x="30" y="244" class="grp">Kubernetes GPU cluster</text>
+
+  <line x1="600" y1="188" x2="600" y2="250" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="618" cy="216" r="9" fill="#333"/><text x="618" y="220" class="n">2</text>
+  <text x="634" y="220" class="l">enters cluster</text>
+
+  <!-- router -->
+  <rect x="330" y="252" width="540" height="74" rx="8" fill="#ece6fb" stroke="#7b62c9" stroke-width="2"/>
+  <text x="600" y="278" class="t">Inference- and cache-aware router</text>
+  <text x="600" y="298" class="s">llm-d · NVIDIA Dynamo · KServe · SGLang router · Ray Serve</text>
+  <text x="600" y="316" class="x">Also: Triton routing · Seldon Core · homegrown Envoy</text>
+
+  <!-- control plane -->
+  <rect x="30" y="258" width="270" height="262" rx="8" fill="none" stroke="#5b7fc7" stroke-width="1.8" stroke-dasharray="7 5"/>
+  <text x="42" y="278" class="grp" style="fill:#3d5fa8">Control plane: out of the request path</text>
+  <rect x="44" y="290" width="242" height="100" rx="8" fill="#fbe4e6" stroke="#c0616c" stroke-width="2"/>
+  <text x="165" y="313" class="t">GPU scheduling</text>
+  <text x="165" y="333" class="s">Device Plugin · GPU Operator · DRA</text>
+  <text x="165" y="351" class="s">Kueue · Volcano · HAMi · MIG</text>
+  <text x="165" y="369" class="x">Also: Run:ai · Slurm · YuniKorn</text>
+  <text x="165" y="384" class="l" style="text-anchor:middle;font-size:11.5px">schedules pods onto GPUs</text>
+  <rect x="44" y="404" width="242" height="102" rx="8" fill="#fbe4e6" stroke="#c0616c" stroke-width="2"/>
+  <text x="165" y="428" class="t">GPU provisioning</text>
+  <text x="165" y="448" class="s">Karpenter · Cluster Autoscaler</text>
+  <text x="165" y="466" class="x">Also: Run:ai autoscaler · Spot.io</text>
+  <text x="165" y="486" class="l" style="text-anchor:middle;font-size:11.5px">adds / removes GPU nodes</text>
+
+  <!-- node pool -->
+  <rect x="320" y="350" width="850" height="270" rx="10" fill="none" stroke="#999" stroke-width="1.8" stroke-dasharray="8 5"/>
+  <text x="745" y="370" class="grp" style="text-anchor:middle">GPU node pool</text>
+
+  <line x1="470" y1="326" x2="470" y2="392" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="452" cy="358" r="9" fill="#333"/><text x="452" y="362" class="n">3</text>
+  <text x="440" y="362" class="l" style="text-anchor:end">new request</text>
+  <line x1="950" y1="326" x2="950" y2="392" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="968" cy="358" r="9" fill="#333"/><text x="968" y="362" class="n">3</text>
+  <text x="984" y="362" class="l">continue / decode-only</text>
+
+  <rect x="340" y="394" width="380" height="84" rx="8" fill="#e4f3e2" stroke="#5b9a57" stroke-width="2"/>
+  <text x="530" y="420" class="t">Prefill pods</text>
+  <text x="530" y="442" class="s">vLLM · SGLang · TensorRT-LLM · TGI · NIM</text>
+  <text x="530" y="462" class="x">Also: LMDeploy · MLC-LLM · llama.cpp</text>
+  <rect x="770" y="394" width="380" height="84" rx="8" fill="#e4f3e2" stroke="#5b9a57" stroke-width="2"/>
+  <text x="960" y="420" class="t">Decode pods</text>
+  <text x="960" y="442" class="s">vLLM · SGLang · TensorRT-LLM · TGI · NIM</text>
+  <text x="960" y="462" class="x">Also: LMDeploy · MLC-LLM · llama.cpp</text>
+
+  <rect x="400" y="510" width="690" height="62" rx="8" fill="#fbe4e6" stroke="#c0616c" stroke-width="2"/>
+  <text x="745" y="535" class="t">GPU networking fabric</text>
+  <text x="745" y="557" class="s">NVLink / NVSwitch · NCCL · GPUDirect RDMA · InfiniBand / RoCE · UCX / NIXL</text>
+
+  <!-- KV tier -->
+  <rect x="330" y="648" width="830" height="104" rx="8" fill="#fcecd9" stroke="#c98a3d" stroke-width="2"/>
+  <text x="745" y="674" class="t">KV cache / memory tier</text>
+  <text x="745" y="696" class="s">Mooncake · LMCache · PagedAttention · vAttention</text>
+  <text x="745" y="716" class="s" style="font-style:italic">GPU HBM → CPU RAM → local NVMe → remote / RDMA pool</text>
+  <text x="745" y="736" class="x">Also: SGLang hierarchical cache · Redis prefix store</text>
+
+  <line x1="360" y1="478" x2="360" y2="644" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="378" cy="600" r="9" fill="#333"/><text x="378" y="604" class="n">4</text>
+  <text x="392" y="604" class="l">write KV</text>
+  <line x1="1130" y1="646" x2="1130" y2="482" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="1112" cy="600" r="9" fill="#333"/><text x="1112" y="604" class="n">5</text>
+  <text x="1098" y="590" class="l" style="text-anchor:end">reuse / transfer</text>
+  <text x="1098" y="606" class="l" style="text-anchor:end">KV (NIXL)</text>
+
+  <!-- stream back -->
+  <polyline points="1150,436 1192,436 1192,46 752,46" fill="none" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <circle cx="960" cy="46" r="9" fill="#333"/><text x="960" y="50" class="n">6</text>
+  <text x="976" y="38" class="l">streamed tokens back</text>
+
+  <!-- observability -->
+  <rect x="30" y="600" width="270" height="152" rx="8" fill="#f0f0f0" stroke="#777" stroke-width="2"/>
+  <text x="165" y="626" class="t">Observability</text>
+  <text x="165" y="648" class="s">DCGM + exporter → Prometheus</text>
+  <text x="165" y="667" class="s">Grafana · OpenTelemetry · Nsight</text>
+  <text x="165" y="686" class="s" style="font-style:italic">DaemonSet on every GPU node</text>
+  <text x="165" y="706" class="x">Also: Datadog · vendor dashboards · W&amp;B</text>
+  <line x1="165" y1="600" x2="165" y2="510" stroke="#8a8a8a" stroke-width="1.8" stroke-dasharray="2 4" marker-end="url(#g)"/>
+  <text x="172" y="560" class="l" style="font-size:11.5px">utilisation feeds autoscaling</text>
+  <polyline points="300,740 316,740 316,289 328,289" fill="none" stroke="#8a8a8a" stroke-width="1.8" stroke-dasharray="2 4" marker-end="url(#g)"/>
+  <polyline points="330,700 312,700" fill="none" stroke="#8a8a8a" stroke-width="1.8" stroke-dasharray="2 4" marker-end="url(#g)"/>
+
+  <!-- legend + credit -->
+  <line x1="30" y1="808" x2="70" y2="808" stroke="#333" stroke-width="2"/><text x="78" y="812" class="l">request path (µs to s)</text>
+  <line x1="240" y1="808" x2="280" y2="808" stroke="#5b7fc7" stroke-width="2" stroke-dasharray="7 5"/><text x="288" y="812" class="l">control plane (minutes)</text>
+  <line x1="460" y1="808" x2="500" y2="808" stroke="#8a8a8a" stroke-width="2" stroke-dasharray="2 4"/><text x="508" y="812" class="l">metrics feedback (queue depth → routing, utilisation → autoscaling)</text>
+  <text x="30" y="836" class="l" style="font-size:12px;fill:#666">Dark text: category leaders. <tspan fill="#8a5a00">Also:</tspan> long-tail alternatives.</text>
+  <text x="30" y="854" class="l" style="font-size:12px;fill:#666">Adapted from Abi Aryan, "Everything between your user and a token", AI Inferencing and System Design Patterns (public lecture, August 2026).</text>
+</svg>

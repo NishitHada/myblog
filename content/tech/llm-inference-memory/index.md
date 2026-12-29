@@ -1,7 +1,7 @@
 ---
 title: "Serving an LLM is a memory problem"
 date: 2026-12-21T01:00:00+05:30
-lastmod: 2026-12-29T12:00:00+05:30
+lastmod: 2026-12-30T12:00:00+05:30
 weight: 20
 draft: false
 tags: ["LLM inference", "vLLM", "GPUs", "PagedAttention", "systems"]
@@ -14,7 +14,7 @@ This is the first of three posts on how large language models are served in prod
 2. [What an LLM token costs, and why speed costs more](../llm-inference-economics/): the economics of speed, and whether serving AI is profitable.
 3. [From one LLM server to a cluster](../llm-inference-cluster/): vLLM in production, llm-d, and the layers above it.
 
-*Updated 29 December 2026: added a second grouped-query attention example, GPT-2 against TinyLlama.*
+*Updated 29 December 2026: added a second grouped-query attention example, GPT-2 against TinyLlama. Updated 30 December 2026: added [the same memory math on a 2026 node](#the-same-math-on-a-2026-node), from Abi Aryan's August 2026 lecture.*
 
 > **A note on dates.** Much of this post leans on two excellent 2023 talks: ["Fast LLM Serving with vLLM and PagedAttention"](https://www.youtube.com/watch?v=5ZlavKF_98U) by Woosuk Kwon and Zhuohan Li of UC Berkeley at Ray Summit 2023, and ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://www.youtube.com/watch?v=mYRqvB1_gRk) by Timothée Lacroix, CTO of Mistral AI, at an MLOps Community event. Two years is a long time in AI. The GPUs (A10, A100), the models (Llama 2 7B, Mistral 7B) and every speed and price in those talks are out of date. I use them because they explain the mechanics clearly, and the mechanics haven't changed. Read the numbers as history and the reasoning as current.
 
@@ -23,6 +23,7 @@ This is the first of three posts on how large language models are served in prod
 - **Generating tokens is mostly waiting for memory.** Every new token requires reading all of the model's weights from GPU memory. The math is cheap by comparison; on 2023 GPUs it took a batch of about **400** sequences before the math became the bottleneck.
 - **But GPU memory runs out long before that.** Each sequence keeps a KV cache. For Llama 2 7B with a 4,096-token context, that's **~2 GB per sequence**, so an 80 GB A100 fit only **~33** sequences.
 - **So batch size sets the cost, and memory sets the batch size.** Anything that saves memory lets more requests share one read of the weights.
+- **The math still bites on 2026 hardware.** Llama 3 70B in FP16 on an 8×H100 node fits about **370** users at a 4k context, but only **12** at 128k. One line of config, 31× fewer users, and nothing raises an error.
 - **Before vLLM, only 20–40% of KV-cache memory held real data.** PagedAttention borrowed paging from operating systems and cut the waste to **under 4%**. In the vLLM team's 13B example, the batch went from 8 to 40 requests and throughput from 0.8 to 3.2 requests per second.
 
 ## How a model writes a reply
@@ -122,6 +123,17 @@ Lacroix flagged two gaps in the open-source servers of the time: long prompts pr
 
 The core relationship is the same: a decode step reads the weights, more sequences per read means cheaper tokens, and memory limits how many sequences you can fit. [The next post](../llm-inference-economics/) puts prices on that.
 
+## The same math on a 2026 node
+
+Abi Aryan walked through the same budget on current hardware in her August 2026 lecture ["AI Inferencing and System Design Patterns"](https://www.youtube.com/watch?v=gOsDddG67yc), serving Llama 3 70B in FP16 on H100s (80 GB each):
+
+- **The weights are the floor.** 70 billion parameters × 2 bytes = **140 GB** before a single user arrives. Two H100s (160 GB, tensor parallelism of 2) hold it, but after the weights, activations and CUDA graphs she had about **8 GB** of KV cache left, shared by every user of that replica. On a full 8-GPU node (640 GB), the KV budget was **452 GB**.
+- **More GPUs buy users, not speed.** Going from 2 to 8 GPUs didn't make each token faster; the extra all-reduce communication between GPUs added latency. In her words, tensor parallelism "is not compute optimization": it buys KV-cache headroom, which is concurrency.
+- **Context length is a capacity decision, not a config flag.** Each token of context costs Llama 3 70B **320 KB** of KV cache (80 layers × 8 key/value heads × 128 dimensions × 2 for keys and values × 2 bytes). At a 4,000-token context, 452 GB fits about **370** users; at 128k, about **12**. Her node rents for roughly $20 an hour, so 12 users means well over a dollar an hour each before anyone gets an answer. Nothing errors: Kubernetes, the engine and the GPU all report healthy.
+- **So size for your traffic, not the maximum.** If the median request is 3k tokens and the 99th percentile is 20k, a fleet-wide 128k default wastes most of the node. Her fix: keep the main pool at a short context, run a separate long-context tier for the requests that need it, and let the router send each request to the right one.
+
+The physics hasn't moved since 2023, either. At batch size 1, decoding Llama 3 70B on H100s uses well under 1% of the GPU's compute (she put the idle share at 99.7%): every token reads all 140 GB of weights and does comparatively little math on them.
+
 ## How I checked these numbers
 
 The 2023 numbers come from the slides of the two talks, not just what was said. I transcribed both talks and then read the slides frame by frame, and in a few places they disagreed:
@@ -131,6 +143,8 @@ The 2023 numbers come from the slides of the two talks, not just what was said. 
 - His conclusion slide says Mistral 7B on an A10 served 12 queries per second, a million queries a day for $15. His own chart shows the A10 topping out around 4.6 queries per second; 12 matches his H100 curve instead. I left the $15 figure out. ([The economics post](../llm-inference-economics/) has what his charts do support.)
 
 Values read from charts are approximate, to about one gridline.
+
+The 2026 node figures (8 GB, 452 GB, 370 and 12 users) are from Aryan's lecture slides, read from a 720p copy. I checked the user counts against Llama 3 70B's `config.json` (80 layers, 8 key/value heads, head size 128): 452 GiB ÷ (4,000 tokens × 320 KiB) ≈ 370, and 128k gives about 12. The original Llama 3 70B supports only an 8k context, so the 32k and 128k cases need Llama 3.1 70B, which has the same attention shape. The "well under 1%" is my arithmetic, and it holds however many GPUs share the model: each FP16 weight is 2 bytes and is used for 2 operations per token, so at batch 1 a GPU does about one operation per byte it reads. At 3.35 TB/s that's about 3.4 TFLOP/s, against roughly 990 TFLOP/s of dense BF16 on an H100 SXM, or about 0.3%.
 
 The GPT-2 and TinyLlama cache sizes are my arithmetic from each model's `config.json` on Hugging Face (GPT-2: 12 layers × 768 dimensions; TinyLlama: 22 layers × 4 key/value heads × 64 dimensions), as 2 (keys and values) × layers × key/value width × 2 bytes. The comparison comes from Abi Aryan's [class Q&A](https://modelcraft.substack.com/p/student-questions-from-my-classroom).
 
@@ -161,4 +175,5 @@ The ideas and numbers in this post are other people's work; the explanations and
 - **Timothée Lacroix** (Mistral AI), ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://www.youtube.com/watch?v=mYRqvB1_gRk), MLOps Community, October 2023 ([event page](https://home.mlops.community/home/videos/exploring-the-latencythroughput-and-cost-space-for-llm-inference)). Source of the decode-step arithmetic, B\* ≈ 400, the KV-cache sizing for Llama 7B, and the GQA, quantization and H100 results.
 - **kipply**, [Transformer Inference Arithmetic](https://kipp.ly/transformer-inference-arithmetic/), which Lacroix credits as the basis for much of his arithmetic.
 - **vLLM project**: [vllm-project/vllm](https://github.com/vllm-project/vllm).
+- **Abi Aryan**, ["AI Inferencing and System Design Patterns: Key Lessons and Takeaways"](https://www.youtube.com/watch?v=gOsDddG67yc), public lecture, 28 August 2026. Source of the 2026 node figures: the 140 GB weight floor, the 8 GB and 452 GB KV budgets, 370 vs 12 users by context length, and the long-context-tier advice. Model config: [Llama 3 70B](https://huggingface.co/NousResearch/Meta-Llama-3-70B/blob/main/config.json) (Hugging Face mirror).
 - **Abi Aryan**, [class Q&A episode](https://modelcraft.substack.com/p/student-questions-from-my-classroom), GPU Engineering (Model Craft), July 2026, for the GPT-2 vs TinyLlama comparison; model configs from Hugging Face ([GPT-2](https://huggingface.co/openai-community/gpt2), [TinyLlama 1.1B](https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0)).
