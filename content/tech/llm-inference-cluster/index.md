@@ -1,7 +1,7 @@
 ---
 title: "From one LLM server to a cluster"
 date: 2026-12-21T01:20:00+05:30
-lastmod: 2026-12-28T12:00:00+05:30
+lastmod: 2026-12-29T12:00:00+05:30
 weight: 40
 draft: false
 tags: ["LLM inference", "vLLM", "llm-d", "Kubernetes", "distributed systems"]
@@ -10,7 +10,7 @@ summary: "What vLLM looks like in production at Amazon, LinkedIn, Meta and Roblo
 
 This is the last of three posts on how LLMs are served. [The first](../llm-inference-memory/) showed that serving is a memory problem; [the second](../llm-inference-economics/) showed what that does to the cost of speed. Both were about a single server. Real services run hundreds or thousands of them, and that turns inference into a distributed-systems problem.
 
-*Updated 28 December 2026: added what Rob Shaw, one of the llm-d maintainers, said in a June 2026 podcast about agents, flow control, [the gateway layer above the cluster](#above-the-cluster-gateways-and-model-routing) and prefill/decode hardware.*
+*Updated 28 December 2026: added what Rob Shaw, one of the llm-d maintainers, said in a June 2026 podcast about agents, flow control, [the gateway layer above the cluster](#above-the-cluster-gateways-and-model-routing) and prefill/decode hardware. Updated 29 December 2026: added how long agent sessions hold KV cache, with a worked example, and what agents leave idle while they wait on tools, and figures from OpenRouter's State of AI 2026 report on agent traffic and cache rates.*
 
 ## TL;DR
 
@@ -18,7 +18,7 @@ This is the last of three posts on how LLMs are served. [The first](../llm-infer
 - **Ordinary load balancing assumes requests are fast, uniform and cheap.** LLM requests are none of those: a slide in Red Hat's llm-d talk puts them at **6–9 orders of magnitude** more expensive per request than typical web requests.
 - **llm-d** is a Kubernetes-native layer that routes requests to the vLLM pod most likely to already hold their context, and packages the patterns big AI labs use into "well-lit paths": four in the talk this post draws on, ten in the current docs.
 - **Splitting prefill and decode is a tradeoff, not a free win.** On gpt-oss-20b, it gave ~20% lower latency and ~25% more throughput per GPU in the middle of the range, but lost at the lowest per-user speeds.
-- **Agents make cache-aware routing urgent.** Shaw puts the average agentic prompt at about **80,000 tokens**, with over **90%** reusable from cache in theory. Above llm-d, companies are adding gateways that route across clusters and between models; inside it, flow control queues requests by priority.
+- **Agents make cache-aware routing urgent.** Shaw puts the average agentic prompt at about **80,000 tokens**, with over **90%** reusable from cache in theory. OpenRouter's traffic backs him up: in October 2026 the average agentic request carried **86,200 tokens**, and agents read **91%** of their input from cache by November. Above llm-d, companies are adding gateways that route across clusters and between models; inside it, flow control queues requests by priority.
 
 ## vLLM in production
 
@@ -71,6 +71,12 @@ The llm-d team calls its patterns **well-lit paths**: the techniques large labs 
 The slides promise a "dramatic" increase in prefix-cache hit rate but give no number. For a measured figure, Meta's sticky routing above reached 40–50%.
 
 Agents show why this matters. Each tool call in an agent's loop is a new request that resends the whole conversation. In a June 2026 podcast, Rob Shaw (the same Robert Shaw) put the average agentic prompt at about **80,000 tokens**, with over **90%** of each prompt reusable from cache in theory. Spread those requests round-robin over a hundred pods and nearly every one recomputes a prompt that another pod already holds.
+
+OpenRouter's [State of AI 2026](https://openrouter.ai/state-of-ai/2026) report, which covers 3.13 quadrillion tokens sent through its API between December 2025 and November 2026, shows the same picture from real traffic. It classifies each API key as agentic or human by how it behaves (tool-call rate, turns, gaps between requests). In October, the average agentic request carried **86,200 tokens** against about **3,500** for human keys, agentic conversations averaged **112 turns** against 6, and agents used a tool in **80%** of requests. By November, agentic keys sent **79%** of all tokens. The cache numbers show what providers did about it: the share of agentic input read from cache rose from **55%** to **91%** over the year, while human keys only went from 20% to 27%. Among providers serving open-weight models with meaningful agentic traffic, the median cache rate reached 91%; one vLLM-based provider, Inferact, hit 96%.
+
+Agents also hold memory for longer. A chat request finishes in seconds; an agent session can run for minutes, and its KV cache stays worth keeping the whole time. Little's law from queueing theory sizes the problem: the number of sessions alive at once is roughly how often sessions start times how long each one lasts. As an illustration, ten new agent sessions a second, each running for two minutes, means about **1,200** sessions alive at once, each with tens of thousands of tokens of cache the cluster would rather keep than recompute. Abi Aryan makes the same point in ["The $27k Weekend"](https://modelcraft.substack.com/p/the-27k-weekend-why-your-agent-ooms): plan agents as stateful workflows rather than API calls, and measure cost per completed task, retries included, not per request.
+
+There's a second cost hiding in the same loop. While an agent waits for a web search or a code run, the work has left the GPU for the CPU and the network. On OpenRouter the median gap between an agent's requests was **8.5 seconds** (47 seconds for human keys), so that's how long its cache has to survive to be useful. On a deployment dedicated to that agent, the GPU simply idles: Aryan's [class Q&A](https://modelcraft.substack.com/p/student-questions-from-my-classroom) calls this stranded compute, and notes that agent workloads are often limited by tools and I/O rather than by the GPU. On a shared server, continuous batching hands the slot to other users, and the question becomes whether the agent's cache is still there when it comes back. That's decided by prefix caching and by the cache-aware scheduler above.
 
 - **Flow control.** When every pod is saturated, better routing can't help. llm-d's flow control holds requests at the scheduler instead of piling them onto busy pods, and releases them by priority: premium traffic first, best effort last. That lets several teams share one pool of GPUs instead of each running its own endpoint. Shaw described evicting low-priority requests that are already running as the next step.
 
@@ -154,6 +160,8 @@ The architectures, benchmarks and production figures in this post are other team
 - **Robert Shaw** (Red Hat AI), ["Distributed inference with llm-d's well-lit paths"](https://www.youtube.com/watch?v=_xAXb70d4-0) (talk and slides). Source of the llm-d architecture, the four well-lit paths covered here, the 6–9 orders-of-magnitude comparison and the gpt-oss-20b prefill/decode benchmark.
 - **The llm-d project and community**: the [llm-d documentation](https://llm-d.ai/docs), source of the current list of well-lit paths. Also [What is llm-d?](https://redhat.com/en/topics/ai/what-is-llm-d) and [What is distributed inference?](https://www.redhat.com/en/topics/ai/what-is-distributed-inference) (Red Hat), and [Kubernetes as AI infrastructure: Google Cloud, llm-d, and the CNCF](https://cloud.google.com/blog/products/containers-kubernetes/llm-d-officially-a-cncf-sandbox-project) (Google Cloud).
 - **Rob Shaw** (Red Hat) with host **Alexa Griffith**, ["How vLLM and llm-d Changed AI Inference"](https://www.youtube.com/watch?v=p6R_EeLheA4), Alexa's Input, 1 June 2026. Source of the agent prompt figures, flow control, the rule of thumb, the gateway layer and semantic routing.
+- **OpenRouter** (Peter Walker), [State of AI 2026](https://openrouter.ai/state-of-ai/2026), December 2026. Source of the agentic request sizes, turns, tool-call and request-gap figures, and cache rates. OpenRouter is one marketplace, not the whole market, and its agentic/human split comes from its own classifier.
+- **Abi Aryan**, ["The $27k Weekend: Why Your Agent OOMs at 62% GPU Utilization"](https://modelcraft.substack.com/p/the-27k-weekend-why-your-agent-ooms), GPU Engineering (Model Craft), February 2026. Source of the stateful-agent framing and the arrival-rate × lifetime rule. Also her AI-voiced [class Q&A episode](https://modelcraft.substack.com/p/student-questions-from-my-classroom), July 2026, source of the stranded-compute point.
 - **AWS**: [AWS and Cerebras collaboration](https://press.aboutamazon.com/aws/2026/3/aws-and-cerebras-collaboration-aims-to-set-a-new-standard-for-ai-inference-speed-and-performance-in-the-cloud), 13 March 2026. **ServeTheHome**: [NVIDIA Groq LPUs join the Vera Rubin platform](https://www.servethehome.com/decoding-the-future-of-inference-at-nvidia-groq-lpus-join-vera-rubin-platform-for-low-latency-inference/), 17 March 2026.
 - **DeepSeek**, whose published profile is the dual-batch-overlap diagram shown in the llm-d talk.
 - **Amazon**: [How Amazon scaled Rufus by building multi-node inference using AWS Trainium chips and vLLM](https://aws.amazon.com/blogs/machine-learning/how-amazon-scaled-rufus-by-building-multi-node-inference-using-aws-trainium-chips-and-vllm) (AWS Machine Learning blog).
