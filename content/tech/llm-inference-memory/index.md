@@ -1,6 +1,7 @@
 ---
 title: "Serving an LLM is a memory problem"
 date: 2026-12-21T01:00:00+05:30
+lastmod: 2026-12-29T12:00:00+05:30
 weight: 20
 draft: false
 tags: ["LLM inference", "vLLM", "GPUs", "PagedAttention", "systems"]
@@ -12,6 +13,8 @@ This is the first of three posts on how large language models are served in prod
 1. **This post:** why serving is a memory problem.
 2. [What an LLM token costs, and why speed costs more](../llm-inference-economics/): the economics of speed, and whether serving AI is profitable.
 3. [From one LLM server to a cluster](../llm-inference-cluster/): vLLM in production, llm-d, and the layers above it.
+
+*Updated 29 December 2026: added a second grouped-query attention example, GPT-2 against TinyLlama.*
 
 > **A note on dates.** Much of this post leans on two excellent 2023 talks: ["Fast LLM Serving with vLLM and PagedAttention"](https://www.youtube.com/watch?v=5ZlavKF_98U) by Woosuk Kwon and Zhuohan Li of UC Berkeley at Ray Summit 2023, and ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://www.youtube.com/watch?v=mYRqvB1_gRk) by Timothée Lacroix, CTO of Mistral AI, at an MLOps Community event. Two years is a long time in AI. The GPUs (A10, A100), the models (Llama 2 7B, Mistral 7B) and every speed and price in those talks are out of date. I use them because they explain the mechanics clearly, and the mechanics haven't changed. Read the numbers as history and the reasoning as current.
 
@@ -108,7 +111,7 @@ vLLM's first big deployment, before it was even open-sourced, was LMSYS's Chatbo
 
 Once you see serving as a memory problem, the other big optimizations of that era fall into place. Every one of them is a way to fit more sequences into the same GPU:
 
-- **Grouped-query attention (GQA)** shares one key/value head between several query heads. Mistral 7B used one per four, cutting the KV cache to a quarter: by my arithmetic, ~0.5 GB per 4k-token sequence instead of ~2 GB. On Lacroix's H100 chart, Mistral 7B served about **1.3× the queries per second** of Llama 2 7B at human reading speed, and about 1.45× at maximum load. He credited GQA, though Mistral 7B also differs in other ways, such as sliding-window attention.
+- **Grouped-query attention (GQA)** shares one key/value head between several query heads. Mistral 7B used one per four, cutting the KV cache to a quarter: by my arithmetic, ~0.5 GB per 4k-token sequence instead of ~2 GB. On Lacroix's H100 chart, Mistral 7B served about **1.3× the queries per second** of Llama 2 7B at human reading speed, and about 1.45× at maximum load. He credited GQA, though Mistral 7B also differs in other ways, such as sliding-window attention. A starker example: GPT-2 (124M parameters) uses one key/value head per query head and stores about **36 KB** of KV cache per token in FP16, while TinyLlama (1.1B parameters, 32 query heads sharing 4 key/value heads) stores about **22 KB**. The model with 9× fewer parameters needs 1.6× more cache per token. Parameter count tells you how much memory the weights take; the attention design tells you how fast users fill the rest.
 - **Quantization.** INT8 halves the bytes per weight, so a memory-bound step reads half as much. His slide is candid that the theoretical 2× is "hard to reach": expect **about 1.5×** for INT8, with almost no loss of quality. INT4 halves it again, with some quality loss.
 - **Sliding-window attention** limits how far back the model looks, so the KV cache becomes a fixed-size rotating buffer instead of growing forever.
 - **Continuous batching** adds new requests to the batch at every step instead of waiting for a batch to finish, so the batch stays full.
@@ -128,6 +131,8 @@ The 2023 numbers come from the slides of the two talks, not just what was said. 
 - His conclusion slide says Mistral 7B on an A10 served 12 queries per second, a million queries a day for $15. His own chart shows the A10 topping out around 4.6 queries per second; 12 matches his H100 curve instead. I left the $15 figure out. ([The economics post](../llm-inference-economics/) has what his charts do support.)
 
 Values read from charts are approximate, to about one gridline.
+
+The GPT-2 and TinyLlama cache sizes are my arithmetic from each model's `config.json` on Hugging Face (GPT-2: 12 layers × 768 dimensions; TinyLlama: 22 layers × 4 key/value heads × 64 dimensions), as 2 (keys and values) × layers × key/value width × 2 bytes. The comparison comes from Abi Aryan's [class Q&A](https://modelcraft.substack.com/p/student-questions-from-my-classroom).
 
 ## Caveats
 
@@ -156,3 +161,4 @@ The ideas and numbers in this post are other people's work; the explanations and
 - **Timothée Lacroix** (Mistral AI), ["Exploring the Latency/Throughput & Cost Space for LLM Inference"](https://www.youtube.com/watch?v=mYRqvB1_gRk), MLOps Community, October 2023 ([event page](https://home.mlops.community/home/videos/exploring-the-latencythroughput-and-cost-space-for-llm-inference)). Source of the decode-step arithmetic, B\* ≈ 400, the KV-cache sizing for Llama 7B, and the GQA, quantization and H100 results.
 - **kipply**, [Transformer Inference Arithmetic](https://kipp.ly/transformer-inference-arithmetic/), which Lacroix credits as the basis for much of his arithmetic.
 - **vLLM project**: [vllm-project/vllm](https://github.com/vllm-project/vllm).
+- **Abi Aryan**, [class Q&A episode](https://modelcraft.substack.com/p/student-questions-from-my-classroom), GPU Engineering (Model Craft), July 2026, for the GPT-2 vs TinyLlama comparison; model configs from Hugging Face ([GPT-2](https://huggingface.co/openai-community/gpt2), [TinyLlama 1.1B](https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0)).
